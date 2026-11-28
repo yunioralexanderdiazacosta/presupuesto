@@ -13,6 +13,7 @@ import ProcessDispatchModal from '@/Components/ProductionDispatches/ProcessDispa
 import ManageCatalogsModal from '@/Components/ProductionDispatches/ManageCatalogsModal.vue';
 import ViewDispatchDetailModal from '@/Components/ProductionDispatches/ViewDispatchDetailModal.vue';
 import ReceiveLotModal from '@/Components/ProductionDispatches/ReceiveLotModal.vue';
+import PendingLotWarning from '@/Components/ProductionDispatches/PendingLotWarning.vue';
 
 const props = defineProps({
     dispatches: Array,
@@ -569,6 +570,7 @@ function getLotClassificationStatus(lot) {
                                 <template v-if="lot">
                                     <td class="text-nowrap fw-semibold">
                                         <i class="fas fa-circle me-1" :class="lot.status === 'processed' ? 'text-success' : 'text-info'" style="font-size: 0.5rem; vertical-align: middle;" :title="lot.status === 'processed' ? 'Procesado' : 'Pendiente de proceso'"></i>{{ lot.lot_number }}
+                                        <PendingLotWarning v-if="lot.status === 'processed'" :lot="lot" />
                                     </td>
                                     <td class="text-end">
                                         {{ formatNumber(lot.kg_received) }}

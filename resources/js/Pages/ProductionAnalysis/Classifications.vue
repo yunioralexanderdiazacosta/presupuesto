@@ -10,6 +10,7 @@ import Breadcrumb from '@/Components/Breadcrumb.vue';
 import HarvestNavBar from '@/Components/Harvest/HarvestNavBar.vue';
 import ExportExcelButton from '@/Components/ExportExcelButton.vue';
 import Modal from '@/Components/Modal.vue';
+import ColorCaliberAnalysis from '@/Components/ProductionDispatches/ColorCaliberAnalysis.vue';
 
 Chart.register(...registerables);
 
@@ -869,6 +870,7 @@ const columnCount = computed(() => 3 + columns.value.length + (showUnclassified.
                         Solo considera guías procesadas. El porcentaje se calcula sobre los Kg Exportados; "Sin clasificar" es la parte exportada que no se repartió en {{ selectedTypeLabel.toLowerCase() }}.
                     </small>
                 </template>
+                <ColorCaliberAnalysis v-if="fruitOptions.length" :rows="visibleRows" :catalog="catalog" :fruit-id="selectedFruitId" />
             </div>
         </div>
 

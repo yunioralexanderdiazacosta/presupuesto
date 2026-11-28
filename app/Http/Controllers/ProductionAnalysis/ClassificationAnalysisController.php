@@ -59,12 +59,14 @@ class ClassificationAnalysisController extends Controller
             ->groupBy(
                 'pdcc.cost_center_variety_id',
                 'production_dispatch_items.classification_type',
-                'production_dispatch_items.classification_value'
+                'production_dispatch_items.classification_value',
+                'production_dispatch_items.color_value'
             )
             ->selectRaw(
                 "pdcc.cost_center_variety_id as ccv_id,
                  production_dispatch_items.classification_type as type,
                  production_dispatch_items.classification_value as value,
+                 production_dispatch_items.color_value as color,
                  SUM(production_dispatch_items.kg * {$share}) as kg,
                  COALESCE(SUM(production_dispatch_items.boxes * {$share}), 0) as boxes"
             )
@@ -74,13 +76,30 @@ class ClassificationAnalysisController extends Controller
         $rows = $costCenterVarieties->map(function ($ccv) use ($dispatchesByCcv, $itemsByCcv) {
             $dispatches = $dispatchesByCcv->get($ccv->id, collect());
 
-            $classifications = $itemsByCcv->get($ccv->id, collect())
+            $items = $itemsByCcv->get($ccv->id, collect());
+            $classifications = $items->flatMap(function ($item) {
+                $entries = [clone $item];
+                if ($item->type === 'caliber' && $item->color !== null) {
+                    $color = clone $item;
+                    $color->type = 'color';
+                    $color->value = $item->color;
+                    $entries[] = $color;
+                }
+                return $entries;
+            })
                 ->groupBy('type')
-                ->map(fn($list) => $list->map(fn($item) => [
-                    'value' => $item->value,
-                    'kg' => round((float) $item->kg, 2),
-                    'boxes' => (int) $item->boxes,
+                ->map(fn($list) => $list->groupBy('value')->map(fn($values, $value) => [
+                    'value' => $value,
+                    'kg' => round((float) $values->sum('kg'), 2),
+                    'boxes' => (int) $values->sum('boxes'),
                 ])->values());
+
+            $cross = $items->filter(fn($item) => $item->type === 'caliber' && $item->color !== null)
+                ->map(fn($item) => [
+                    'caliber' => $item->value,
+                    'color' => $item->color,
+                    'kg' => (float) $item->kg,
+                ])->values();
 
             return [
                 'ccv_id' => $ccv->id,
@@ -94,6 +113,7 @@ class ClassificationAnalysisController extends Controller
                 'guides_processed' => $dispatches->count(),
                 'kg_exported' => round((float) $dispatches->sum('kg_exported'), 2),
                 'classifications' => $classifications,
+                'color_caliber' => $cross,
             ];
         })->values();
 

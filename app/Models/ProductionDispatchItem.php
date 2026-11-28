@@ -15,6 +15,7 @@ class ProductionDispatchItem extends Model
         'production_process_id',
         'classification_type',
         'classification_value',
+        'color_value',
         'kg',
         'percentage',
         'boxes',

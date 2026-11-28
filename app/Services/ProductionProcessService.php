@@ -55,9 +55,35 @@ class ProductionProcessService
             }
 
             $itemShares = [];
+            $matrixCapacity = array_map(fn($kg) => (int) round($kg * 100), $shares['kg_exported']);
             foreach (array_values($data['items'] ?? []) as $index => $item) {
+                $kgShares = ProportionalSplit::split((float) ($item['kg'] ?? 0), $weights);
+                if (!empty($item['color_value'])) {
+                    $units = [];
+                    foreach ($kgShares as $lotId => $kg) {
+                        $units[$lotId] = min((int) round($kg * 100), $matrixCapacity[$lotId]);
+                    }
+                    $missing = (int) round((float) ($item['kg'] ?? 0) * 100) - array_sum($units);
+                    if ($missing > 0) {
+                        $remaining = [];
+                        foreach ($matrixCapacity as $lotId => $capacity) {
+                            $remaining[$lotId] = $capacity - $units[$lotId];
+                        }
+                        if ($missing > array_sum($remaining)) {
+                            throw new \LogicException('Los kilos del cruce superan los kilos de exportación.');
+                        }
+                        $extra = ProportionalSplit::split($missing / 100, $remaining);
+                        foreach ($units as $lotId => $value) {
+                            $units[$lotId] += (int) round($extra[$lotId] * 100);
+                        }
+                    }
+                    foreach ($units as $lotId => $value) {
+                        $matrixCapacity[$lotId] -= $value;
+                        $kgShares[$lotId] = $value / 100;
+                    }
+                }
                 $itemShares[$index] = [
-                    'kg' => ProportionalSplit::split((float) ($item['kg'] ?? 0), $weights),
+                    'kg' => $kgShares,
                     'boxes' => isset($item['boxes']) ? ProportionalSplit::split((float) $item['boxes'], $weights, 0) : null,
                 ];
             }
@@ -76,6 +102,7 @@ class ProductionProcessService
                         'production_lot_id' => $lotId,
                         'classification_type' => $item['classification_type'],
                         'classification_value' => $item['classification_value'],
+                        'color_value' => $item['color_value'] ?? null,
                         'kg' => $itemShares[$index]['kg'][$lotId],
                         'boxes' => $itemShares[$index]['boxes'] !== null ? (int) $itemShares[$index]['boxes'][$lotId] : null,
                     ]);

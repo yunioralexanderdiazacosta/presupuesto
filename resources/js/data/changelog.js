@@ -8,6 +8,17 @@
 export const changelog = [
   {
     fecha: '2026-11-28',
+    titulo: 'Cosecha — Clasificación por color y calibre',
+    items: [
+      'Al procesar lotes puedes escribir los kilos en cada cruce de color y calibre, con sus totales automáticos.',
+      'El análisis muestra el cruce y permite exportarlo; las clasificaciones anteriores se conservan hasta que ingreses su desglose.',
+      'Los kilos pendientes de repartir se destacan en rojo, sin impedir guardar el proceso.',
+      'En despachos se muestra "Falta procesar" con los kilos que quedan por completar del lote.',
+      'Un proceso solo se puede guardar cuando Exportación + Comercial + Industrial + Descarte suman exactamente los Kilos a Proceso; la fruta restante del lote se registra en otro proceso.',
+    ]
+  },
+  {
+    fecha: '2026-11-28',
     titulo: 'Órdenes de aplicación — Guardado al editar productos',
     items: [
       'Al actualizar un producto puede guardar la orden inmediatamente o seguir editándola.',

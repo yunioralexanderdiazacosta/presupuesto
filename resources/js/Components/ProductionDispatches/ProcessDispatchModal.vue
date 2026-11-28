@@ -36,7 +36,7 @@ function closeModal() {
     emit('close');
 }
 
-function save() {
+async function save() {
     if (!form.process_number) {
         Swal.fire({ icon: 'warning', title: 'Falta el N° de proceso', text: 'Ingresa el número del proceso.' });
         return;
@@ -49,9 +49,24 @@ function save() {
         Swal.fire({ icon: 'warning', title: 'Kg excedidos', text: 'Los kg por tipo de clasificación no pueden superar los Kg de Exportación.' });
         return;
     }
-    if (processFormRef.value?.kgBreakdownExceeded) {
-        Swal.fire({ icon: 'warning', title: 'Kg excedidos', text: 'La suma de Exportación + Comercial + Industrial + Descarte no puede superar los Kilos a Proceso.' });
+    if (processFormRef.value?.emptyLegacyMatrix()) {
+        Swal.fire({ icon: 'warning', title: 'Falta el cruce', text: 'Ingresa los kilos por color y calibre o conserva las clasificaciones anteriores.' });
         return;
+    }
+    if (processFormRef.value?.kgBreakdownMismatch) {
+        Swal.fire({ icon: 'warning', title: 'Los kilos no cuadran', text: 'La suma de Exportación + Comercial + Industrial + Descarte debe ser igual a los Kilos a Proceso. Si falta fruta por procesar, reduce los kg a proceso del lote y regístrala en otro proceso.' });
+        return;
+    }
+    if (processFormRef.value?.legacyMatrixMismatch()) {
+        const result = await Swal.fire({
+            icon: 'warning',
+            title: 'Los totales cambiaron',
+            text: 'El cruce no coincide con las clasificaciones anteriores. Al guardar, los nuevos valores reemplazarán los anteriores.',
+            showCancelButton: true,
+            confirmButtonText: 'Guardar de todos modos',
+            cancelButtonText: 'Revisar',
+        });
+        if (!result.isConfirmed) return;
     }
 
     const options = {

@@ -34,16 +34,30 @@ const itemsByType = computed(() => {
     props.lot.items.forEach(item => {
         if (!grouped[item.classification_type]) grouped[item.classification_type] = [];
         grouped[item.classification_type].push(item);
+        if (item.classification_type === 'caliber' && item.color_value) {
+            if (!grouped.color) grouped.color = [];
+            grouped.color.push({ ...item, classification_value: item.color_value });
+        }
     });
     return grouped;
 });
 
 function getItemKg(type, value) {
     // Un lote puede tener ítems de varios procesos: se suman
-    return (props.lot?.items || [])
-        .filter(i => i.classification_type === type && i.classification_value === value)
+    return (itemsByType.value[type] || [])
+        .filter(i => i.classification_value === value)
         .reduce((sum, i) => sum + Number(i.kg || 0), 0);
 }
+
+const matrixItems = computed(() => (props.lot?.items || []).filter(i => i.classification_type === 'caliber' && i.color_value));
+const matrixColors = computed(() => [...new Set(matrixItems.value.map(i => i.color_value))]);
+const matrixCalibers = computed(() => [...new Set(matrixItems.value.map(i => i.classification_value))]);
+const matrixKg = (color, caliber) => matrixItems.value
+    .filter(i => i.color_value === color && i.classification_value === caliber)
+    .reduce((sum, i) => sum + Number(i.kg || 0), 0);
+const hasIndependentItems = computed(() => (props.lot?.items || []).some(i =>
+    ['caliber', 'color'].includes(i.classification_type) && !i.color_value && Number(i.kg) > 0
+));
 
 // Procesos en los que participó el lote, con los kg que aportó a cada uno
 const lotProcesses = computed(() => {
@@ -159,6 +173,25 @@ function formatDate(dateStr) {
                             <i class="fas fa-chart-pie me-1"></i>Desglose por Clasificación
                         </h6>
 
+                        <div v-if="matrixItems.length" class="card border mb-2">
+                            <div class="card-header py-2 px-3 fw-semibold">Color y calibre</div>
+                            <div class="table-responsive">
+                                <table class="table table-sm table-bordered fs-10 mb-0">
+                                    <thead class="table-light"><tr>
+                                        <th>Color</th><th v-for="caliber in matrixCalibers" :key="caliber" class="text-end">{{ caliber }}</th>
+                                        <th class="text-end">Total kg</th>
+                                    </tr></thead>
+                                    <tbody><tr v-for="color in matrixColors" :key="color">
+                                        <th>{{ color }}</th>
+                                        <td v-for="caliber in matrixCalibers" :key="caliber" class="text-end">{{ formatNumber(matrixKg(color, caliber)) }}</td>
+                                        <td class="text-end fw-bold">{{ formatNumber(matrixCalibers.reduce((sum, caliber) => sum + matrixKg(color, caliber), 0)) }}</td>
+                                    </tr></tbody>
+                                </table>
+                            </div>
+                        </div>
+                        <div v-if="hasIndependentItems && matrixItems.length" class="alert alert-info py-2 fs-10">
+                            Este lote también contiene clasificaciones anteriores sin cruce; los totales siguientes incluyen ambas.
+                        </div>
                         <div v-for="(values, type) in currentClassifications" :key="type" class="card border mb-2">
                             <div class="card-header py-2 px-3">
                                 <span class="fw-semibold">

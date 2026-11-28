@@ -29,6 +29,7 @@ class FormProductionProcessRequest extends FormRequest
             'items' => 'nullable|array',
             'items.*.classification_type' => 'required_with:items|string',
             'items.*.classification_value' => 'required_with:items|string',
+            'items.*.color_value' => 'nullable|string|max:50',
             'items.*.kg' => 'required_with:items|numeric|min:0',
             'items.*.boxes' => 'nullable|integer|min:0',
         ];
@@ -103,21 +104,46 @@ class FormProductionProcessRequest extends FormRequest
                 + (float) $this->input('kg_industrial', 0)
                 + (float) $this->input('kg_waste', 0);
 
-            if ($kgBreakdown - $kgToProcess > 0.001) {
+            if (abs($kgBreakdown - $kgToProcess) > 0.001) {
                 $validator->errors()->add(
                     'kg_exported',
-                    'La suma de Exportación + Comercial + Industrial + Descarte (' . number_format($kgBreakdown, 2, ',', '.') . ') supera los Kilos a Proceso (' . number_format($kgToProcess, 2, ',', '.') . ').'
+                    'La suma de Exportación + Comercial + Industrial + Descarte (' . number_format($kgBreakdown, 2, ',', '.') . ') debe ser igual a los Kilos a Proceso (' . number_format($kgToProcess, 2, ',', '.') . '). Si falta fruta por procesar, reduce los kg a proceso del lote y regístrala en otro proceso.'
                 );
             }
 
             // Las clasificaciones se desglosan sobre los kg de exportación
             $kgLimit = (float) $this->input('kg_exported', 0);
             $totalsByType = [];
+            $matrix = false;
+            $independent = false;
+            $combinations = [];
+            $matrixUnits = 0;
             foreach ($this->input('items', []) as $item) {
                 $type = $item['classification_type'] ?? '';
+                $color = $item['color_value'] ?? null;
+                if ($color !== null && $color !== '') {
+                    if ($type !== 'caliber') {
+                        $validator->errors()->add('items', 'El color asociado solo se puede usar con un calibre.');
+                    }
+                    $matrix = true;
+                    $matrixUnits += (int) round((float) ($item['kg'] ?? 0) * 100);
+                    $key = json_encode([$item['classification_value'], $color]);
+                    if (isset($combinations[$key])) {
+                        $validator->errors()->add('items', 'No se puede repetir una combinación de color y calibre.');
+                    }
+                    $combinations[$key] = true;
+                } elseif (in_array($type, ['caliber', 'color'], true) && (float) ($item['kg'] ?? 0) > 0) {
+                    $independent = true;
+                }
                 if ($type) {
                     $totalsByType[$type] = ($totalsByType[$type] ?? 0) + (float) ($item['kg'] ?? 0);
                 }
+            }
+            if ($matrix && $independent) {
+                $validator->errors()->add('items', 'No se puede mezclar el cruce color y calibre con clasificaciones independientes.');
+            }
+            if ($matrix && $matrixUnits > (int) round($kgLimit * 100)) {
+                $validator->errors()->add('items', 'Los kilos del cruce superan los kilos de exportación.');
             }
 
             $labels = ['caliber' => 'Calibre', 'color' => 'Color', 'quality' => 'Calidad'];

@@ -75,6 +75,8 @@ function saldoOf(lotId) {
 }
 
 const processKey = ref('new');
+const matrixEnabled = ref(false);
+const legacyItems = ref([]);
 const processOptions = computed(() => [
     { value: 'new', label: 'Nuevo proceso' },
     ...lotProcesses.value.map(p => ({ value: String(p.id), label: `Editar proceso N° ${p.process_number}` })),
@@ -106,8 +108,8 @@ function loadProcess() {
         // Los ítems del proceso están repartidos por lote: se vuelven a sumar para mostrar el total ingresado
         const totals = new Map();
         (p.items || []).forEach(i => {
-            const key = `${i.classification_type}|${i.classification_value}`;
-            const acc = totals.get(key) || { classification_type: i.classification_type, classification_value: i.classification_value, kg: 0, boxes: null };
+            const key = JSON.stringify([i.classification_type, i.classification_value, i.color_value ?? null]);
+            const acc = totals.get(key) || { classification_type: i.classification_type, classification_value: i.classification_value, color_value: i.color_value ?? null, kg: 0, boxes: null };
             acc.kg += n(i.kg);
             if (i.boxes !== null && i.boxes !== undefined) acc.boxes = (acc.boxes || 0) + Number(i.boxes);
             totals.set(key, acc);
@@ -117,6 +119,10 @@ function loadProcess() {
         form.lots = [{ id: props.lot.id, kg: fmt(saldoOf(props.lot.id)) || '' }];
         form.items = [];
     }
+    legacyItems.value = form.items.filter(i =>
+        ['caliber', 'color'].includes(i.classification_type) && !i.color_value && n(i.kg) > 0
+    ).map(i => ({ ...i }));
+    matrixEnabled.value = legacyItems.value.length === 0;
     nextTick(() => initializeItems());
 }
 
@@ -131,12 +137,45 @@ const currentClassifications = computed(() => {
 const typeLabels = { caliber: 'Calibre', color: 'Color', quality: 'Calidad' };
 const typeIcons = { caliber: 'fa-ruler', color: 'fa-palette', quality: 'fa-star' };
 
+const hasMatrix = computed(() =>
+    ((currentClassifications.value.caliber || []).length > 0 && (currentClassifications.value.color || []).length > 0)
+    || (form.items || []).some(i => i.classification_type === 'caliber' && i.color_value)
+);
+
+function matrixValues(type) {
+    const values = (currentClassifications.value[type] || []).map(c => c.value);
+    [...(form.items || []), ...legacyItems.value].forEach(i => {
+        const value = type === 'caliber' && i.classification_type === 'caliber'
+            ? i.classification_value
+            : type === 'color' ? (i.color_value || (i.classification_type === 'color' ? i.classification_value : null)) : null;
+        if (value && !values.includes(value)) values.push(value);
+    });
+    return values;
+}
+
+const calibers = computed(() => matrixValues('caliber'));
+const colors = computed(() => matrixValues('color'));
+const independentClassifications = computed(() => Object.fromEntries(
+    Object.entries(currentClassifications.value).filter(([type]) => !hasMatrix.value || !['caliber', 'color'].includes(type))
+));
+
+function startMatrix() {
+    form.items = form.items.filter(i => !['caliber', 'color'].includes(i.classification_type));
+    matrixEnabled.value = true;
+    initializeItems();
+}
+
+function restoreLegacy() {
+    form.items = form.items.filter(i => !['caliber', 'color'].includes(i.classification_type));
+    form.items.push(...legacyItems.value.map(i => ({ ...i })));
+    matrixEnabled.value = false;
+}
+
 // Inicializar items desde clasificaciones (enfoque matriz)
 function initializeItems() {
     const cls = currentClassifications.value;
-    if (!cls || Object.keys(cls).length === 0) return;
-
     for (const type of Object.keys(cls)) {
+        if (hasMatrix.value && ['caliber', 'color'].includes(type)) continue;
         for (const c of cls[type]) {
             const exists = form.items.find(
                 i => i.classification_type === type && i.classification_value === c.value
@@ -148,6 +187,15 @@ function initializeItems() {
                     kg: 0,
                     boxes: null,
                 });
+            }
+        }
+    }
+    if (hasMatrix.value && matrixEnabled.value) {
+        for (const color of colors.value) {
+            for (const caliber of calibers.value) {
+                if (!form.items.some(i => i.classification_type === 'caliber' && i.classification_value === caliber && i.color_value === color)) {
+                    form.items.push({ classification_type: 'caliber', classification_value: caliber, color_value: color, kg: 0, boxes: null });
+                }
             }
         }
     }
@@ -214,7 +262,31 @@ function removeLot(index) {
 
 // --- Totales por tipo de clasificación (se desglosan sobre los Kg de Exportación) ---
 function getItem(type, value) {
-    return form.items.find(i => i.classification_type === type && i.classification_value === value);
+    return form.items.find(i => i.classification_type === type && i.classification_value === value && !i.color_value);
+}
+
+function matrixItem(color, caliber) {
+    return form.items.find(i => i.classification_type === 'caliber' && i.classification_value === caliber && i.color_value === color);
+}
+const matrixTotal = computed(() => (form.items || []).filter(i => i.color_value).reduce((sum, i) => sum + n(i.kg), 0));
+function matrixRowTotal(color) {
+    return (form.items || []).filter(i => i.color_value === color).reduce((sum, i) => sum + n(i.kg), 0);
+}
+function matrixColumnTotal(caliber) {
+    return (form.items || []).filter(i => i.color_value && i.classification_value === caliber).reduce((sum, i) => sum + n(i.kg), 0);
+}
+function legacyMatrixMismatch() {
+    if (!hasMatrix.value || !matrixEnabled.value || !legacyItems.value.length) return false;
+    return ['caliber', 'color'].some(type => {
+        const previous = legacyItems.value.filter(i => i.classification_type === type);
+        if (!previous.length) return false;
+        const values = type === 'caliber' ? calibers.value : colors.value;
+        return values.some(value => {
+            const oldKg = previous.filter(i => i.classification_value === value).reduce((sum, i) => sum + n(i.kg), 0);
+            const newKg = type === 'caliber' ? matrixColumnTotal(value) : matrixRowTotal(value);
+            return Math.abs(oldKg - newKg) > 0.001;
+        });
+    });
 }
 
 const kgLimit = computed(() => n(form.kg_exported));
@@ -258,6 +330,7 @@ function itemPct(type, value) {
 // Export+Comercial+Industrial+Descarte <= Kilos a Proceso
 const kgBreakdownTotal = computed(() => n(form.kg_exported) + n(form.kg_national) + n(form.kg_industrial) + n(form.kg_waste));
 const kgBreakdownExceeded = computed(() => kgBreakdownTotal.value > 0 && kgBreakdownTotal.value - kgToProcess.value > 0.001);
+const kgBreakdownMismatch = computed(() => Math.abs(kgBreakdownTotal.value - kgToProcess.value) > 0.001);
 const kgBreakdownRemaining = computed(() => Math.max(0, kgToProcess.value - kgBreakdownTotal.value));
 
 // --- Prorrateo: mismo algoritmo que el servidor (el resto del redondeo va a las partes con mayor fracción) ---
@@ -291,7 +364,9 @@ const previewTotals = computed(() => {
     return t;
 });
 
-defineExpose({ anyTypeExceeded, anyLotExceeded, kgBreakdownExceeded, ensureItemsInitialized, lotCount: () => (form.lots || []).length });
+defineExpose({ anyTypeExceeded, anyLotExceeded, kgBreakdownExceeded, kgBreakdownMismatch, ensureItemsInitialized, lotCount: () => (form.lots || []).length,
+    emptyLegacyMatrix: () => hasMatrix.value && matrixEnabled.value && legacyItems.value.length > 0 && matrixTotal.value === 0,
+    legacyMatrixMismatch });
 
 watch(form, () => emit('update:form', form), { deep: true });
 </script>
@@ -417,18 +492,19 @@ watch(form, () => emit('update:form', form), { deep: true });
             </div>
 
             <div class="col-12" v-if="kgToProcess > 0">
-                <div class="alert py-1 px-2 mb-0 fs-10" :class="kgBreakdownExceeded ? 'alert-danger' : 'alert-light'">
-                    <i v-show="kgBreakdownExceeded" class="fas fa-exclamation-triangle me-1"></i>
+                <div class="alert py-1 px-2 mb-0 fs-10" :class="kgBreakdownMismatch ? 'alert-danger' : 'alert-light'">
+                    <i v-show="kgBreakdownMismatch" class="fas fa-exclamation-triangle me-1"></i>
                     <strong>Total asignado:</strong>
                     {{ fmt(kgBreakdownTotal) }} de {{ fmt(kgToProcess) }} kg
                     {{ kgBreakdownRemaining > 0 ? '— quedan ' + fmt(kgBreakdownRemaining) + ' kg sin asignar' : '' }}
                     {{ kgBreakdownExceeded ? '— Excede los kilos a proceso' : '' }}
+                    <div v-if="kgBreakdownMismatch">Para guardar, la suma debe ser igual a los Kilos a Proceso. Si falta fruta por procesar, reduce los «Kg a proceso» del lote y regístrala en otro proceso.</div>
                 </div>
             </div>
         </div>
 
         <!-- Desglose por Clasificación (Matriz) -->
-        <div v-if="selectedFruitId && Object.keys(currentClassifications).length > 0" class="mt-3">
+        <div v-if="selectedFruitId && (Object.keys(currentClassifications).length > 0 || hasMatrix)" class="mt-3">
             <h6 class="mb-2 fw-bold">
                 <i class="fas fa-chart-pie me-1"></i>Desglose por Clasificación
                 <small class="text-muted fw-normal ms-1">sobre los {{ fmt(kgLimit) }} kg de exportación del proceso</small>
@@ -438,7 +514,54 @@ watch(form, () => emit('update:form', form), { deep: true });
                 <i class="fas fa-info-circle me-1"></i>Ingresa primero los <strong>Kg Exportación</strong> para repartirlos por clasificación.
             </div>
 
-            <div v-for="(values, type) in currentClassifications" :key="type" class="card border mb-2" :class="{ 'border-danger': typeExceeded(type) }">
+            <div v-if="hasMatrix" class="card border mb-2" :class="{ 'border-danger': matrixEnabled && typeExceeded('caliber') }">
+                <div class="card-header py-2 px-3 d-flex justify-content-between align-items-center">
+                    <span class="fw-semibold"><i class="fas fa-th me-2 text-primary"></i>Color y calibre</span>
+                    <small v-if="matrixEnabled" :class="typeExceeded('caliber') ? 'text-danger fw-bold' : 'text-muted'">
+                        {{ fmt(matrixTotal) }} / {{ fmt(kgLimit) }} kg
+                    </small>
+                </div>
+                <div class="card-body py-2 px-3">
+                    <div v-if="legacyItems.length" class="alert alert-info py-2 fs-10">
+                        <strong>Clasificaciones anteriores (sin cruce):</strong>
+                        <span v-for="(item, index) in legacyItems" :key="index" class="ms-2">
+                            {{ typeLabels[item.classification_type] }} {{ item.classification_value }}: {{ fmt(item.kg) }} kg
+                        </span>
+                        <div>Estos valores se conservan hasta que ingreses y guardes el cruce.</div>
+                    </div>
+                    <button v-if="!matrixEnabled" type="button" class="btn btn-falcon-default btn-sm" @click="startMatrix">
+                        Ingresar cruce color y calibre
+                    </button>
+                    <template v-else>
+                        <button v-if="legacyItems.length" type="button" class="btn btn-falcon-default btn-sm mb-2" @click="restoreLegacy">
+                            Conservar clasificaciones anteriores
+                        </button>
+                        <div class="small text-muted mb-2">Escribe los kilos en cada casilla, donde se cruzan el color y el calibre.</div>
+                        <div class="table-responsive">
+                            <table class="table table-sm table-bordered fs-10 align-middle mb-1">
+                                <thead class="table-light"><tr>
+                                    <th>Color</th><th v-for="caliber in calibers" :key="caliber" class="text-center">{{ caliber }}</th><th class="text-end">Total kg</th>
+                                </tr></thead>
+                                <tbody><tr v-for="color in colors" :key="color">
+                                    <th>{{ color }}</th>
+                                    <td v-for="caliber in calibers" :key="caliber" style="min-width: 90px;">
+                                        <input v-if="matrixItem(color, caliber)" v-model.number="matrixItem(color, caliber).kg" type="number" step="0.01" min="0"
+                                            class="form-control form-control-sm text-end" :aria-label="`${color} ${caliber} kg`" />
+                                    </td>
+                                    <td class="text-end fw-bold">{{ fmt(matrixRowTotal(color)) }}</td>
+                                </tr></tbody>
+                                <tfoot><tr class="fw-bold">
+                                    <td>Total kg</td><td v-for="caliber in calibers" :key="caliber" class="text-end">{{ fmt(matrixColumnTotal(caliber)) }}</td><td class="text-end">{{ fmt(matrixTotal) }}</td>
+                                </tr></tfoot>
+                            </table>
+                        </div>
+                        <div v-if="typeExceeded('caliber')" class="small text-danger">Excede en {{ fmt(excessKg('caliber')) }} kg los kilos de exportación.</div>
+                        <div v-else-if="kgLimit > matrixTotal" class="small text-danger">Faltan {{ fmt(kgLimit - matrixTotal) }} kg por repartir.</div>
+                    </template>
+                </div>
+            </div>
+
+            <div v-for="(values, type) in independentClassifications" :key="type" class="card border mb-2" :class="{ 'border-danger': typeExceeded(type) }">
                 <div class="card-header py-2 px-3 d-flex flex-wrap align-items-center justify-content-between gap-2">
                     <span class="fw-semibold">
                         <i class="fas me-2 text-primary" :class="typeIcons[type] || 'fa-tag'"></i>{{ typeLabels[type] || type }}
