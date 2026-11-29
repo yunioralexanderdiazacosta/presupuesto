@@ -119,7 +119,7 @@ server {
 ### 5️⃣ Verificar Instalación
 
 ```bash
-# Verificar versión de PHP (requiere >= 8.1)
+# Verificar versión de PHP (requiere >= 8.3; ver Troubleshooting si la terminal usa otra versión)
 php -v
 
 # Verificar extensiones requeridas
@@ -196,6 +196,19 @@ tail -f storage/logs/laravel.log
 
 ## 🚨 Troubleshooting
 
+### Error: "Composer detected issues in your platform ... require a PHP version >= 8.3.0"
+Las dependencias fijadas en `composer.lock` (por ejemplo `lcobucci/clock`, usada por Passport) exigen PHP 8.3, aunque `composer.json` indique `^8.1`. Ocurre cuando la terminal (CLI) usa un PHP más antiguo que el sitio web.
+
+✅ Verifica la versión de la terminal: `php -v`
+✅ Haz permanente PHP 8.3 en la terminal (cPanel, ruta habitual):
+```bash
+echo 'export PATH=/opt/cpanel/ea-php83/root/usr/bin:$PATH' >> ~/.bashrc
+source ~/.bashrc
+php -v
+```
+✅ En tareas programadas (cron) usa la ruta completa: `/opt/cpanel/ea-php83/root/usr/bin/php artisan ...`
+✅ No uses `--ignore-platform-reqs` ni edites `vendor/composer/platform_check.php`: ocultarían el problema.
+
 ### Error: "API Key no configurada"
 ✅ Verifica que `MINDEE_API_KEY` esté en `.env`
 ✅ Ejecuta `php artisan config:cache`
@@ -218,7 +231,7 @@ tail -f storage/logs/laravel.log
 
 ## 📊 Requisitos del Servidor
 
-- **PHP:** >= 8.1
+- **PHP:** >= 8.3 (web y terminal)
 - **Composer:** >= 2.0
 - **Node.js:** >= 18.x
 - **MySQL:** >= 8.0
