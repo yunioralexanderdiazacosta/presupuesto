@@ -77,6 +77,18 @@ class ExpenseReportController extends Controller
                             $item->notes,
                         ];
                     })->filter(fn ($value) => $value !== null && $value !== '')->implode(' '),
+                    'items' => $report->items->map(fn ($item) => [
+                        'id' => $item->id,
+                        'date_formatted' => $item->date?->format('d/m/Y'),
+                        'supplier_name' => $item->supplier->name ?? '',
+                        'type_document_name' => $item->typeDocument->name ?? '',
+                        'document_number' => $item->document_number,
+                        'product_name' => $item->product_name,
+                        'description' => $item->description,
+                        'amount' => (float) $item->amount,
+                        'invoice_number' => $item->invoice->number_document ?? null,
+                        'is_contabilized' => $item->is_contabilized,
+                    ])->values(),
                     'rejection_notes' => $report->rejection_notes,
                     'created_at' => $report->created_at->format('d/m/Y'),
                 ];

@@ -26,6 +26,15 @@ const filteredReports = computed(() => {
     });
 });
 
+// ─── Detalle desplegable ────────────────────
+const expandedIds = ref([]);
+const isExpanded = (id) => expandedIds.value.includes(id);
+const toggleExpanded = (id) => {
+    expandedIds.value = isExpanded(id)
+        ? expandedIds.value.filter(i => i !== id)
+        : [...expandedIds.value, id];
+};
+
 // ─── Crear rendición ────────────────────────
 const createForm = useForm({
     description: '',
@@ -150,6 +159,7 @@ const statusOptions = [
                     <table class="table table-sm table-hover fs-10 mb-0">
                         <thead class="bg-200">
                             <tr>
+                                <th style="width: 40px;"></th>
                                 <th>Nº</th>
                                 <th>Fecha</th>
                                 <th>Rendidor</th>
@@ -161,7 +171,18 @@ const statusOptions = [
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-for="report in filteredReports" :key="report.id">
+                            <template v-for="report in filteredReports" :key="report.id">
+                            <tr>
+                                <td class="text-center">
+                                    <button
+                                        class="btn btn-sm btn-falcon-default"
+                                        :disabled="!report.items_count"
+                                        @click="toggleExpanded(report.id)"
+                                        v-tooltip="isExpanded(report.id) ? 'Ocultar detalle' : 'Ver detalle aquí'"
+                                    >
+                                        <i class="fas" :class="isExpanded(report.id) ? 'fa-chevron-down' : 'fa-chevron-right'"></i>
+                                    </button>
+                                </td>
                                 <td>
                                     <Link :href="route('expense-reports.show', report.id)" class="fw-semi-bold text-primary">
                                         {{ report.number }}
@@ -194,8 +215,40 @@ const statusOptions = [
                                     </button>
                                 </td>
                             </tr>
+                            <tr v-if="isExpanded(report.id)">
+                                <td colspan="9" class="bg-body-tertiary p-2">
+                                    <table class="table table-sm table-bordered bg-white fs-10 mb-0">
+                                        <thead class="bg-200">
+                                            <tr>
+                                                <th>Fecha</th>
+                                                <th>Proveedor</th>
+                                                <th>Documento</th>
+                                                <th>Producto</th>
+                                                <th>Descripción</th>
+                                                <th class="text-end">Monto</th>
+                                                <th class="text-center">Contabilizado</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr v-for="item in report.items" :key="item.id">
+                                                <td>{{ item.date_formatted }}</td>
+                                                <td>{{ item.supplier_name || '—' }}</td>
+                                                <td>{{ [item.type_document_name, item.document_number].filter(Boolean).join(' ') || '—' }}</td>
+                                                <td>{{ item.product_name || '—' }}</td>
+                                                <td>{{ item.description || '—' }}</td>
+                                                <td class="text-end">{{ formatCurrency(item.amount) }}</td>
+                                                <td class="text-center">
+                                                    <span v-if="item.is_contabilized" class="badge bg-success">{{ item.invoice_number || 'Sí' }}</span>
+                                                    <span v-else class="text-muted">—</span>
+                                                </td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </td>
+                            </tr>
+                            </template>
                             <tr v-if="filteredReports.length === 0">
-                                <td colspan="8" class="text-center text-muted py-4">
+                                <td colspan="9" class="text-center text-muted py-4">
                                     No hay rendiciones registradas
                                 </td>
                             </tr>
@@ -223,7 +276,29 @@ const statusOptions = [
                                 <span class="small text-muted">{{ report.items_count }} doc(s)</span>
                                 <span class="fw-bold">{{ formatCurrency(report.total_amount) }}</span>
                             </div>
+                            <div v-if="isExpanded(report.id)" class="mt-2 border-top pt-2">
+                                <div v-for="item in report.items" :key="item.id" class="small border-bottom py-1">
+                                    <div class="d-flex justify-content-between">
+                                        <span class="fw-semi-bold">{{ item.supplier_name || '—' }}</span>
+                                        <span>{{ formatCurrency(item.amount) }}</span>
+                                    </div>
+                                    <div class="text-muted">
+                                        {{ item.date_formatted }}
+                                        <template v-if="item.document_number"> · {{ [item.type_document_name, item.document_number].filter(Boolean).join(' ') }}</template>
+                                    </div>
+                                    <div v-if="item.product_name || item.description">
+                                        {{ [item.product_name, item.description].filter(Boolean).join(' — ') }}
+                                    </div>
+                                </div>
+                            </div>
                             <div class="mt-2 d-flex gap-2">
+                                <button
+                                    class="btn btn-sm btn-falcon-default"
+                                    :disabled="!report.items_count"
+                                    @click="toggleExpanded(report.id)"
+                                >
+                                    <i class="fas" :class="isExpanded(report.id) ? 'fa-chevron-up' : 'fa-chevron-down'"></i>
+                                </button>
                                 <Link :href="route('expense-reports.show', report.id)" class="btn btn-sm btn-falcon-default flex-fill">
                                     <i class="fas fa-eye me-1"></i>Ver
                                 </Link>
