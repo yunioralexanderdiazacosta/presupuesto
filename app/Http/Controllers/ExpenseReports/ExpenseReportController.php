@@ -25,6 +25,25 @@ class ExpenseReportController extends Controller
         $reports = ExpenseReport::where('team_id', $user->team_id)
             ->where('season_id', $season_id)
             ->with(['user:id,name', 'approvedBy:id,name', 'assignedTo:id,name'])
+            ->with(['items' => function ($query) {
+                $query->select(
+                    'id',
+                    'expense_report_id',
+                    'date',
+                    'supplier_id',
+                    'type_document_id',
+                    'document_number',
+                    'product_name',
+                    'description',
+                    'amount',
+                    'invoice_id',
+                    'notes'
+                )->with([
+                    'supplier:id,name,rut',
+                    'typeDocument:id,name',
+                    'invoice:id,number_document',
+                ]);
+            }])
             ->withCount('items')
             ->withSum('items', 'amount')
             ->orderByDesc('created_at')
@@ -44,6 +63,20 @@ class ExpenseReportController extends Controller
                     'approved_at' => $report->approved_at?->format('d/m/Y'),
                     'items_count' => $report->items_count,
                     'total_amount' => (float) ($report->items_sum_amount ?? 0),
+                    'search_details' => $report->items->flatMap(function ($item) {
+                        return [
+                            $item->date?->format('d/m/Y'),
+                            $item->supplier->name ?? null,
+                            $item->supplier->rut ?? null,
+                            $item->typeDocument->name ?? null,
+                            $item->document_number,
+                            $item->product_name,
+                            $item->description,
+                            $item->amount,
+                            $item->invoice->number_document ?? null,
+                            $item->notes,
+                        ];
+                    })->filter(fn ($value) => $value !== null && $value !== '')->implode(' '),
                     'rejection_notes' => $report->rejection_notes,
                     'created_at' => $report->created_at->format('d/m/Y'),
                 ];

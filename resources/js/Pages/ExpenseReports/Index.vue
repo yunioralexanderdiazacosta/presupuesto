@@ -19,7 +19,8 @@ const filteredReports = computed(() => {
         const matchSearch = !search.value || 
             r.number.toLowerCase().includes(search.value.toLowerCase()) ||
             r.user_name.toLowerCase().includes(search.value.toLowerCase()) ||
-            (r.description && r.description.toLowerCase().includes(search.value.toLowerCase()));
+            (r.description && r.description.toLowerCase().includes(search.value.toLowerCase())) ||
+            (r.search_details && r.search_details.toLowerCase().includes(search.value.toLowerCase()));
         const matchStatus = !statusFilter.value || r.status === statusFilter.value;
         return matchSearch && matchStatus;
     });
@@ -129,7 +130,7 @@ const statusOptions = [
                             type="text" 
                             v-model="search" 
                             class="form-control form-control-sm" 
-                            placeholder="Buscar por número, usuario o descripción..."
+                            placeholder="Buscar por número, usuario, descripción o detalle..."
                         >
                     </div>
                     <div class="col-12 col-md-3">

@@ -7,6 +7,13 @@
 
 export const changelog = [
   {
+    fecha: '2026-12-02',
+    titulo: 'Rendiciones de Gastos — Búsqueda en el detalle',
+    items: [
+      'La búsqueda de rendiciones ahora también encuentra proveedores, documentos, productos y otros datos de cada detalle.',
+    ]
+  },
+  {
     fecha: '2026-11-28',
     titulo: 'Cosecha — Clasificación por color y calibre',
     items: [
