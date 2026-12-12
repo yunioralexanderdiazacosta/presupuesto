@@ -25,4 +25,14 @@ return [
     */
 
     'request_timeout' => env('OPENAI_REQUEST_TIMEOUT', 30),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Modelo del análisis de cuarteles
+    |--------------------------------------------------------------------------
+    |
+    | Modelo usado por "Analizar con IA" en el análisis comparativo de cuarteles.
+    */
+
+    'analysis_model' => env('OPENAI_ANALYSIS_MODEL', 'gpt-4o-mini'),
 ];

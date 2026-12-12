@@ -114,7 +114,8 @@ const enrichedRows = computed(() =>
                 pctExported: pct(r.kg_exported, estimated),
                 pctExportOfProcess: pct(r.kg_exported, num(r.kg_received)),
                 kgHaEstimated: perHa(estimated, num(r.surface)),
-                kgHaReceived: perHa(r.kg_received, num(r.surface)),
+                kgHaLots: perHa(r.kg_lots, num(r.surface)),
+                kgHaExported: perHa(r.kg_exported, num(r.surface)),
             };
         })
 );
@@ -134,7 +135,8 @@ function sumRows(list) {
     t.pctExportOfProcess = pct(t.exported, t.received);
     // Kg/ha de variedades y total = kg totales ÷ superficie total (promedio ponderado)
     t.kgHaEstimated = perHa(t.estimated, t.surface);
-    t.kgHaReceived = perHa(t.received, t.surface);
+    t.kgHaLots = perHa(t.lots, t.surface);
+    t.kgHaExported = perHa(t.exported, t.surface);
     return t;
 }
 
@@ -315,7 +317,8 @@ const excelHeaders = [
     { label: '% Exportado s/ Proceso', key: 'pctExportOfProcess', type: 'number' },
     { label: '% Avance Exportado', key: 'pctExported', type: 'number' },
     { label: 'Kg/ha Estimado', key: 'kgHaEstimated', type: 'number' },
-    { label: 'Kg/ha a Proceso', key: 'kgHaReceived', type: 'number' },
+    { label: 'Kg/ha Recepcionados', key: 'kgHaLots', type: 'number' },
+    { label: 'Kg/ha Exportados', key: 'kgHaExported', type: 'number' },
 ];
 
 const round1 = (v) => (v === null ? '' : Math.round(v * 10) / 10);
@@ -335,7 +338,8 @@ const excelData = computed(() => {
             pctExportOfProcess: round1(r.pctExportOfProcess),
             pctExported: round1(r.pctExported),
             kgHaEstimated: round1(r.kgHaEstimated),
-            kgHaReceived: round1(r.kgHaReceived),
+            kgHaLots: round1(r.kgHaLots),
+            kgHaExported: round1(r.kgHaExported),
         }));
         data.push({
             variety: `Subtotal ${g.name}`,
@@ -349,7 +353,8 @@ const excelData = computed(() => {
             pctExportOfProcess: round1(g.totals.pctExportOfProcess),
             pctExported: round1(g.totals.pctExported),
             kgHaEstimated: round1(g.totals.kgHaEstimated),
-            kgHaReceived: round1(g.totals.kgHaReceived),
+            kgHaLots: round1(g.totals.kgHaLots),
+            kgHaExported: round1(g.totals.kgHaExported),
         });
     });
     data.push({
@@ -364,7 +369,8 @@ const excelData = computed(() => {
         pctExportOfProcess: round1(grandTotals.value.pctExportOfProcess),
         pctExported: round1(grandTotals.value.pctExported),
         kgHaEstimated: round1(grandTotals.value.kgHaEstimated),
-        kgHaReceived: round1(grandTotals.value.kgHaReceived),
+        kgHaLots: round1(grandTotals.value.kgHaLots),
+        kgHaExported: round1(grandTotals.value.kgHaExported),
     });
     return data;
 });
@@ -662,7 +668,8 @@ const excelFilename = computed(() =>
                                     <th>Variedad / Cuartel</th>
                                     <th class="text-end">Superficie (ha)</th>
                                     <th class="text-end">Kg/ha Estimado</th>
-                                    <th class="text-end">Kg/ha a Proceso</th>
+                                    <th class="text-end">Kg/ha Recepcionados</th>
+                                    <th class="text-end">Kg/ha Exportados</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -674,14 +681,16 @@ const excelFilename = computed(() =>
                                         </td>
                                         <td class="text-end">{{ fmtSurface(g.totals.surface) }}</td>
                                         <td class="text-end">{{ fmtKgHa(g.totals.kgHaEstimated) }}</td>
-                                        <td class="text-end">{{ fmtKgHa(g.totals.kgHaReceived) }}</td>
+                                        <td class="text-end">{{ fmtKgHa(g.totals.kgHaLots) }}</td>
+                                        <td class="text-end">{{ fmtKgHa(g.totals.kgHaExported) }}</td>
                                     </tr>
                                     <template v-if="isExpandedHa(g.key)">
                                         <tr v-for="r in g.rows" :key="r.ccv_id">
                                             <td class="ps-5">{{ r.cost_center_name }}</td>
                                             <td class="text-end">{{ fmtSurface(r.surface) }}</td>
                                             <td class="text-end">{{ r.kg_estimated ? fmtKgHa(r.kgHaEstimated) : '-' }}</td>
-                                            <td class="text-end">{{ r.kg_received ? fmtKgHa(r.kgHaReceived) : '-' }}</td>
+                                            <td class="text-end">{{ r.kg_lots ? fmtKgHa(r.kgHaLots) : '-' }}</td>
+                                            <td class="text-end">{{ r.kg_exported ? fmtKgHa(r.kgHaExported) : '-' }}</td>
                                         </tr>
                                     </template>
                                 </template>
@@ -691,14 +700,15 @@ const excelFilename = computed(() =>
                                     <td>TOTAL</td>
                                     <td class="text-end">{{ fmtSurface(grandTotals.surface) }}</td>
                                     <td class="text-end">{{ fmtKgHa(grandTotals.kgHaEstimated) }}</td>
-                                    <td class="text-end">{{ fmtKgHa(grandTotals.kgHaReceived) }}</td>
+                                    <td class="text-end">{{ fmtKgHa(grandTotals.kgHaLots) }}</td>
+                                    <td class="text-end">{{ fmtKgHa(grandTotals.kgHaExported) }}</td>
                                 </tr>
                             </tfoot>
                         </table>
                     </div>
 
                     <small class="text-muted d-block mt-2">
-                        Kg/ha = kilos ÷ superficie. En variedades y total se calcula con los kilos y la superficie acumulados (promedio ponderado), no promediando los cuarteles. Kg/ha a Proceso usa los kilos vaciados a proceso de guías procesadas.
+                        Kg/ha = kilos ÷ superficie. En variedades y total se calcula con los kilos y la superficie acumulados (promedio ponderado), no promediando los cuarteles. Kg/ha Exportados usa solo kilos clasificados como Exportación; cuenta también los lotes procesados de guías que aún tienen otros lotes pendientes.
                     </small>
                     </template>
                 </template>

@@ -52,7 +52,8 @@ class ProductionAnalysisController extends Controller
             ->get(['cost_center_variety_id', 'estimate_status_id', 'kilos_ha'])
             ->groupBy('cost_center_variety_id');
 
-        // Los kg vaciados a proceso y exportados solo existen en guías ya procesadas; cada guía se reparte entre sus cuarteles
+        // Los kilos de cada guía se reparten entre sus cuarteles según su aporte a la guía.
+        // Los totales de proceso reflejan los lotes procesados, aunque la guía siga parcialmente pendiente.
         $dispatchesByCcv = DispatchAllocation::forSeason($user->team_id, $seasonId)->groupBy('ccv_id');
 
         $rows = $costCenterVarieties->map(function ($ccv) use ($estimatesByCcv, $dispatchesByCcv) {
@@ -80,8 +81,8 @@ class ProductionAnalysisController extends Controller
                 'guides_processed' => $processed->count(),
                 'kg_dispatched' => round((float) $dispatches->sum('kg_dispatched'), 2),
                 'kg_lots' => round((float) $dispatches->sum('kg_lots'), 2),
-                'kg_received' => round((float) $processed->sum('kg_received'), 2),
-                'kg_exported' => round((float) $processed->sum('kg_exported'), 2),
+                'kg_received' => round((float) $dispatches->sum('kg_received'), 2),
+                'kg_exported' => round((float) $dispatches->sum('kg_exported'), 2),
             ];
         })->values();
 

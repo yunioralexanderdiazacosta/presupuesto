@@ -262,6 +262,7 @@ use App\Http\Controllers\DailyHarvestSummary\DailyHarvestSummaryController;
 use App\Http\Controllers\DailyHarvestSummary\PdfDailyHarvestSummaryController;
 use App\Http\Controllers\CostCenterAnalysis\CostCenterAnalysisController;
 use App\Http\Controllers\CostCenterAnalysis\CompareCostCentersController;
+use App\Http\Controllers\CostCenterAnalysis\AnalyzeCostCentersWithAiController;
 use App\Http\Controllers\ProductionDispatches\StoreProductionDispatchController;
 use App\Http\Controllers\ProductionDispatches\UpdateProductionDispatchController;
 use App\Http\Controllers\ProductionDispatches\DeleteProductionDispatchController;
@@ -1101,6 +1102,7 @@ Route::middleware([
     // Análisis Comparativo de Cuarteles
     Route::get('/cost-center-analysis', CostCenterAnalysisController::class)->name('cost-center-analysis.index');
     Route::get('/cost-center-analysis/compare', CompareCostCentersController::class)->name('cost-center-analysis.compare');
+    Route::post('/cost-center-analysis/ai-analysis', AnalyzeCostCentersWithAiController::class)->middleware('throttle:10,1')->name('cost-center-analysis.ai-analysis');
 
     // Production Summaries (Resumen de Producción)
     Route::get('/production-summaries', ProductionSummaryController::class)->name('production-summaries.index');

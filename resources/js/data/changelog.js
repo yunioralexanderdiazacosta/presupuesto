@@ -7,6 +7,31 @@
 
 export const changelog = [
   {
+    fecha: '2026-12-12',
+    titulo: 'Análisis Comparativo de Cuarteles — Comparación en tabla con detalle por niveles',
+    items: [
+      'La ventana "Comparación de Cuarteles" ahora es una sola tabla con una columna por cuartel, para ver las diferencias lado a lado.',
+      'Los costos por hectárea se muestran agrupados por Nivel 1 y se abren por niveles (Nivel 2, Nivel 3 y productos) con la flecha de cada fila, o con los botones para elegir hasta dónde ver el detalle.',
+      'Nueva columna de diferencia en $ y en %: con 2 cuarteles muestra la diferencia entre ambos, y con 3 o 4 la diferencia entre el mayor y el menor.',
+      'Se resalta en rojo el valor más caro y en verde el más barato cuando la diferencia es de 10% o más, y un interruptor permite ver solo las filas con diferencias relevantes.',
+      'El calibre se muestra por fila con su porcentaje y kilos, en el mismo orden de calibres que se define en Cosecha, y los productos incluyen su dosis por hectárea y número de aplicaciones.',
+      'Nuevo diseño de la tabla: un color por cuartel, etiquetas verde/rojo en los valores que más difieren, barras para comparar kilos por hectárea, calibre y costos, y niveles de costo con jerarquía visual más clara.',
+      'Nueva fila "Costo por kg" (costo total ÷ kilos cosechados) para comparar qué cuartel produce más barato.',
+      'En la distribución de calibre puedes marcar varios calibres para sumarlos: aparece una fila con el total del porcentaje y los kilos de los calibres elegidos en cada cuartel, con su diferencia.',
+      'Nueva "Ficha del cuartel" en la comparación: año y edad de la plantación, portainjerto y estado de desarrollo.',
+      'Nueva sección "Cosecha" con el inicio y el término de cosecha de cada cuartel (según sus guías de despacho), la duración y la fecha media de cosecha (ponderada por kilos), con la diferencia en días. La IA también considera estas fechas para explicar diferencias de kilos y calibre.',
+      'Nuevo botón "Analizar con IA": detecta las diferencias relevantes entre los cuarteles (kilos por hectárea, calibre 2J o mayor, costos, productos) y propone posibles razones con su evidencia y el dato que faltaría para confirmarlas. Son hipótesis, no conclusiones, y solo se envían datos agregados de producción y costos.',
+    ]
+  },
+  {
+    fecha: '2026-12-12',
+    titulo: 'Análisis de Producción — Kilos recepcionados y exportados por hectárea',
+    items: [
+      'La tabla “Kilos por hectárea” muestra los kilos recepcionados y los kilos exportados por hectárea.',
+      'El cálculo de kilos exportados incluye los lotes que ya se procesaron aunque la guía todavía tenga otros lotes pendientes.',
+    ]
+  },
+  {
     fecha: '2026-12-02',
     titulo: 'Rendiciones de Gastos — Búsqueda en el detalle y detalle desplegable',
     items: [
