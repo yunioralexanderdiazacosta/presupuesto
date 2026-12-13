@@ -13,7 +13,7 @@ export const changelog = [
       'La comparación muestra la dosis planificada de cada orden de aplicación o fertilización ejecutada, en lugar de sumar las dosis.',
       'Cada dosis muestra la fecha registrada para la aplicación.',
       'Las aplicaciones de agroquímicos también muestran el mojamiento real.',
-      'El análisis con IA ahora considera la fecha, la dosis y el mojamiento de cada aplicación, y no solo el total acumulado por producto.',
+      'El análisis con IA ahora compara el programa de aplicación de cada producto entre cuarteles (cantidad de aplicaciones, fechas, dosis y mojamiento), de agroquímicos y fertilizantes, aunque el costo sea parecido, y puede entregar hasta 8 hallazgos.',
     ]
   },
   {

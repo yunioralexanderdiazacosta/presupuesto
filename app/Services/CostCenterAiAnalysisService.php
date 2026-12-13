@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Log;
 class CostCenterAiAnalysisService
 {
     private const CONFIDENCE = ['alta', 'media', 'baja'];
-    private const MAX_FINDINGS = 6;
+    private const MAX_FINDINGS = 8;
 
     /**
      * @param  array{cuarteles: array, diferencias: array, alertas_datos: array}  $findings
@@ -35,7 +35,7 @@ class CostCenterAiAnalysisService
                         ['role' => 'user', 'content' => $this->userPrompt($findings)],
                     ],
                     'response_format' => ['type' => 'json_object'],
-                    'max_tokens' => 2500,
+                    'max_tokens' => 3500,
                     'temperature' => 0.2,
                 ],
             ]);
@@ -87,7 +87,7 @@ Reglas:
 2. Distingue la observación (lo que muestran los datos) de la hipótesis (posible causa). Con 2 a 4 cuarteles las hipótesis son correlaciones, no pruebas; no afirmes causas.
 3. Cada hipótesis debe apoyarse en evidencia concreta de los datos. Confianza "alta" solo si varias diferencias independientes apuntan a la misma causa; si no, "media" o "baja".
 4. Considera: edad y año de plantación, portainjerto, estado de desarrollo, variedad, superficie, fecha y duración de la cosecha (según las guías de despacho), fechas, dosis y mojamiento de cada aplicación de agroquímicos y fertilizantes, y productos presentes en un cuartel y ausentes en otro. Un mayor costo puede ser causa o consecuencia del resultado. Cosechar antes o después, o durante más o menos días, puede explicar diferencias de calibre y de kilos.
-   En "aplicaciones", "dosis_planificada" es la dosis indicada en la orden (no necesariamente lo aplicado en terreno) y viene con su unidad y base (por hectárea o por 100 L); "mojamiento_real_l_ha" es el mojamiento real en L/ha. Compara la oportunidad (fechas) y la intensidad (dosis y mojamiento) de las aplicaciones entre cuarteles y respecto de la fecha de cosecha. "consumo_acumulado" es la cantidad total consumida por hectárea sumando todas las aplicaciones: nunca la presentes como dosis de una aplicación.
+   En "aplicaciones", "dosis_planificada" es la dosis indicada en la orden (no necesariamente lo aplicado en terreno) y viene con su unidad y base (por hectárea o por 100 L); "mojamiento_real_l_ha" es el mojamiento real en L/ha. Las diferencias de tipo "aplicaciones" comparan el programa de cada producto entre cuarteles (cantidad de aplicaciones, dosis, mojamiento y fechas), aunque su costo sea parecido; "solo_en_algunos" indica que el producto no se usó en todos los cuarteles. Compara la oportunidad (fechas) y la intensidad (dosis y mojamiento) de las aplicaciones entre cuarteles y respecto de la fecha de cosecha, y relaciónalas con las diferencias de kilos y calibre solo como hipótesis. "consumo_acumulado" es la cantidad total consumida por hectárea sumando todas las aplicaciones: nunca la presentes como dosis de una aplicación.
 5. Si para explicar algo faltan datos (riego, poda, raleo, carga frutal, clima, etc.), indícalo en "dato_faltante".
 6. Calibres de menor a mayor: L, XL, J, 2J, 3J, 4J, 5J. "pct_2j_o_mayor" es el % de la fruta de calibre 2J o mayor.
 7. Respeta las alertas de datos: no concluyas sobre cuarteles sin producción o sin costos.
@@ -101,15 +101,15 @@ PROMPT;
         $data = json_encode($findings, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
 
         return <<<PROMPT
-Compara estos cuarteles y explica las diferencias más importantes, en especial las de kilos por hectárea y de calibre (fruta de 2J o mayor). Destaca también cualquier otra cosa relevante para el productor.
+Compara estos cuarteles y explica las diferencias más importantes, en especial las de kilos por hectárea y de calibre (fruta de 2J o mayor). Revisa también con detalle las diferencias de tipo "aplicaciones" (programa de agroquímicos y fertilizantes) y destaca cualquier otra cosa relevante para el productor.
 
-Responde con este JSON exacto (máximo 6 hallazgos, los más importantes primero):
+Responde con este JSON exacto (máximo 8 hallazgos, los más importantes primero):
 {
   "resumen": "2 a 3 frases con lo más importante",
   "hallazgos": [
     {
       "titulo": "frase corta",
-      "tipo": "rendimiento | calibre | costos | cosecha | datos",
+      "tipo": "rendimiento | calibre | costos | cosecha | aplicaciones | datos",
       "evidencia": ["dato concreto con su cifra", "..."],
       "hipotesis": [{"texto": "posible causa", "confianza": "alta | media | baja"}],
       "dato_faltante": "qué dato ayudaría a confirmarlo, o null"

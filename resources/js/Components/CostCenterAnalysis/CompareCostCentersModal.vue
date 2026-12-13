@@ -187,11 +187,11 @@ function productSubs(node) {
                     : `${Number(d.dosis).toLocaleString('es-CL', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} ${d.unidad || 'unidad'}/${d.base}`;
                 const date = d.fecha ? d.fecha.slice(0, 10).split('-').reverse().join('/') : 'fecha no disponible';
                 const wetting = d.tipo_orden === 'aplicación'
-                    ? ` · Mojamiento real: ${d.mojamiento_real == null ? 'no disponible' : `${fmtNum(d.mojamiento_real)} L/ha`}`
+                    ? ` · Moj: ${d.mojamiento_real == null ? 'no disponible' : `${fmtNum(d.mojamiento_real)} L/ha`}`
                     : '';
-                return `${date} · Orden ${d.tipo_orden} #${d.orden_id}: ${dose}${wetting}`;
+                return `Orden #${d.orden_id}, ${date} - ${dose}${wetting}`;
             });
-            return `Dosis planificadas:\n${lines.join('\n')}`;
+            return `${doses.length} aplic.\n${lines.join('\n')}`;
         }
         if (node.qty[i] > 0 && surfaces.value[i] > 0) {
             return `${fmtNum(node.qty[i] / surfaces.value[i], 2)} ${node.unit}/ha total`.trim();

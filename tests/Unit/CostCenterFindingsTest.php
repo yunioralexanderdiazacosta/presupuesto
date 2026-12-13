@@ -123,30 +123,60 @@ class CostCenterFindingsTest extends TestCase
         $this->assertNull($this->find($close, 'Período de cosecha (inicio a término)'));
     }
 
-    public function test_sends_each_application_with_its_date_dose_and_wetting_to_the_ai(): void
+    private function order(int $product, int $order, string $date, float $dose, ?int $wetting = 1500): array
     {
-        $a = $this->costCenter(1, 'A', [
-            'dosis_por_orden' => [
-                ['product_id' => 10, 'orden_id' => 3, 'tipo_orden' => 'aplicación', 'fecha' => '2026-01-10', 'dosis' => '0.7500', 'unidad' => 'LT', 'base' => 'ha', 'mojamiento_real' => 1500],
-                ['product_id' => 10, 'orden_id' => 4, 'tipo_orden' => 'aplicación', 'fecha' => '2026-02-10', 'dosis' => '0.6500', 'unidad' => 'LT', 'base' => 'ha', 'mojamiento_real' => null],
-            ],
-            'agroquimicos' => [['productos' => [['product_id' => 10, 'dosis_ha' => 1.4, 'unidad' => 'LT', 'n_aplicaciones' => 2]]]],
+        return ['product_id' => $product, 'orden_id' => $order, 'tipo_orden' => 'aplicación', 'fecha' => $date, 'dosis' => $dose, 'unidad' => 'LT', 'base' => 'ha', 'mojamiento_real' => $wetting];
+    }
+
+    private function withProduct(array $orders): array
+    {
+        return [
+            'dosis_por_orden' => $orders,
+            'agroquimicos' => [['productos' => [['product_id' => 10, 'producto' => 'Fungicida A', 'dosis_ha' => 1.4, 'unidad' => 'LT', 'n_aplicaciones' => count($orders)]]]],
+        ];
+    }
+
+    public function test_compares_the_application_program_of_each_product_even_with_similar_cost(): void
+    {
+        $a = $this->costCenter(1, 'A', $this->withProduct([
+            $this->order(10, 3, '2026-01-10', 0.75, 1500),
+            $this->order(10, 4, '2026-02-10', 0.65, null),
+        ]));
+        $b = $this->costCenter(2, 'B', $this->withProduct([$this->order(10, 5, '2026-03-20', 0.75, 2000)]));
+
+        $findings = CostCenterFindings::build([$a, $b]);
+        $program = $this->find($findings, 'Programa de aplicación: Fungicida A');
+
+        $this->assertNull($this->find($findings, 'Producto: Fungicida A'));
+        $this->assertSame('2 aplic. · dosis prom. 0,7 LT/ha · del 2026-01-10 al 2026-02-10 · mojamiento real prom. 1500 L/ha', $program['valores']['A']);
+        $this->assertSame('1 aplic. · dosis prom. 0,75 LT/ha · del 2026-03-20 al 2026-03-20 · mojamiento real prom. 2000 L/ha', $program['valores']['B']);
+        $this->assertFalse($program['solo_en_algunos']);
+        $this->assertSame(0.65, $program['aplicaciones']['A'][1]['dosis_planificada']);
+        $this->assertNull($program['aplicaciones']['A'][1]['mojamiento_real_l_ha']);
+
+        $count = $this->find($findings, 'Número de aplicaciones de agroquímicos (órdenes distintas)');
+        $this->assertEquals(['A' => 2, 'B' => 1], $count['valores']);
+        $this->assertSame('A', $count['mayor']);
+        $this->assertSame(['A' => 1500.0, 'B' => 2000.0], $this->find($findings, 'Mojamiento real promedio de las aplicaciones de agroquímicos')['valores']);
+    }
+
+    public function test_flags_a_product_applied_in_only_one_cost_center_and_ignores_identical_programs(): void
+    {
+        $orders = [$this->order(10, 3, '2026-01-10', 0.75)];
+        $only = CostCenterFindings::build([
+            $this->costCenter(1, 'A', $this->withProduct($orders)),
+            $this->costCenter(2, 'B'),
         ]);
-        $b = $this->costCenter(2, 'B', ['costos_detalle' => [[
-            'level1_id' => 1, 'level1' => 'Costos Directos', 'level2_id' => 2, 'level2' => 'Agroquimicos', 'level3_id' => 3, 'level3' => 'Fungicidas',
-            'product_id' => 10, 'producto' => 'Fungicida A', 'unidad' => 'LT', 'cantidad' => 20, 'monto' => 2000000.0,
-        ]]]);
+        $program = $this->find($only, 'Programa de aplicación: Fungicida A');
+        $this->assertTrue($program['solo_en_algunos']);
+        $this->assertSame('sin aplicaciones', $program['valores']['B']);
+        $this->assertArrayNotHasKey('B', $program['aplicaciones']);
 
-        $product = $this->find(CostCenterFindings::build([$a, $b]), 'Producto: Fungicida A');
-
-        $this->assertSame(
-            ['fecha' => '2026-01-10', 'tipo' => 'aplicación', 'orden' => 3, 'dosis_planificada' => 0.75, 'unidad_dosis' => 'LT/ha', 'mojamiento_real_l_ha' => 1500],
-            $product['aplicaciones']['A'][0]
-        );
-        $this->assertSame(0.65, $product['aplicaciones']['A'][1]['dosis_planificada']);
-        $this->assertNull($product['aplicaciones']['A'][1]['mojamiento_real_l_ha']);
-        $this->assertArrayNotHasKey('B', $product['aplicaciones']);
-        $this->assertSame(2, $product['consumo_acumulado']['A']['n_aplicaciones']);
+        $same = CostCenterFindings::build([
+            $this->costCenter(1, 'A', $this->withProduct($orders)),
+            $this->costCenter(2, 'B', $this->withProduct([$this->order(10, 9, '2026-01-12', 0.75)])),
+        ]);
+        $this->assertNull($this->find($same, 'Programa de aplicación: Fungicida A'));
     }
 
     public function test_warns_when_a_cost_center_has_no_processed_production(): void

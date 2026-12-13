@@ -31,6 +31,12 @@ class CostCenterFindings
     /** Máximo de aplicaciones detalladas por producto y cuartel que se entregan a la IA */
     private const MAX_APPLICATIONS = 10;
 
+    /** Máximo de productos cuyo programa de aplicación se compara */
+    private const MAX_APPLICATION_PRODUCTS = 15;
+
+    /** Diferencia mínima (en días) entre la primera o última aplicación de un producto para considerarla relevante */
+    public const MIN_APPLICATION_DAYS = 15;
+
     /** Menor a mayor: "2J o mayor" es rango 4 en adelante */
     private const MIN_RANK_2J = 4;
 
@@ -94,8 +100,10 @@ class CostCenterFindings
             }
 
             $dosage = [];
+            $names = [];
             foreach (array_merge($cc['agroquimicos'] ?? [], $cc['fertilizantes'] ?? []) as $sub) {
                 foreach ($sub['productos'] ?? [] as $p) {
+                    $names[(string) $p['product_id']] = $p['producto'] ?? null;
                     $dosage[(string) $p['product_id']] = [
                         'cantidad_acumulada_por_ha' => $p['dosis_ha'],
                         'unidad' => $p['unidad'],
@@ -106,7 +114,13 @@ class CostCenterFindings
 
             // Dosis de cada orden con su fecha y, en agroquímicos, el mojamiento real
             $applications = [];
+            $ordersByType = ['aplicación' => [], 'fertilización' => []];
+            $wettingByOrder = [];
             foreach ($cc['dosis_por_orden'] ?? [] as $d) {
+                $ordersByType[$d['tipo_orden']][$d['orden_id']] = true;
+                if ($d['tipo_orden'] === 'aplicación' && ($d['mojamiento_real'] ?? null) !== null) {
+                    $wettingByOrder[$d['orden_id']] = (float) $d['mojamiento_real'];
+                }
                 $application = [
                     'fecha' => !empty($d['fecha']) ? substr((string) $d['fecha'], 0, 10) : null,
                     'tipo' => $d['tipo_orden'],
@@ -143,8 +157,16 @@ class CostCenterFindings
                 'level3' => array_map($perHa, $level3),
                 'products' => array_map(fn($p) => $p + ['costo_ha' => $perHa($p['monto'])], $products),
                 'dosage' => $dosage,
+                'names' => $names,
                 'applications' => $applications,
-                'resumen' => self::summary($label, $cc, $surface, $kgHa, $costHa, $calibre, $perHa, $level1, $level2),
+                'n_agro' => count($ordersByType['aplicación']),
+                'n_fert' => count($ordersByType['fertilización']),
+                'wetting_avg' => $wettingByOrder ? round(array_sum($wettingByOrder) / count($wettingByOrder)) : null,
+                'resumen' => self::summary($label, $cc, $surface, $kgHa, $costHa, $calibre, $perHa, $level1, $level2) + [
+                    'aplicaciones_agroquimicos' => count($ordersByType['aplicación']),
+                    'aplicaciones_fertilizantes' => count($ordersByType['fertilización']),
+                    'mojamiento_real_promedio_l_ha' => $wettingByOrder ? round(array_sum($wettingByOrder) / count($wettingByOrder)) : null,
+                ],
             ];
         }, $costCenters);
     }
@@ -239,10 +261,120 @@ class CostCenterFindings
             self::levelDifferences($profiles, 'level1', 'Categoría nivel 1', $minAmount, self::MAX_LEVEL1),
             self::levelDifferences($profiles, 'level2', 'Categoría nivel 2', $minAmount, self::MAX_LEVEL2),
             self::levelDifferences($profiles, 'level3', 'Categoría nivel 3', $minAmount, self::MAX_LEVEL3),
-            self::productDifferences($profiles, $minAmount)
+            self::productDifferences($profiles, $minAmount),
+            self::applicationDifferences($profiles)
         );
 
         return $out;
+    }
+
+    /**
+     * Compara cómo se aplicó cada producto (agroquímicos y fertilizantes) entre cuarteles, sin importar su costo:
+     * número de aplicaciones, dosis de la orden, mojamiento real y fechas.
+     */
+    private static function applicationDifferences(array $profiles): array
+    {
+        $labels = array_column($profiles, 'label');
+        $values = fn(string $key) => array_combine($labels, array_column($profiles, $key));
+        $out = [];
+
+        foreach ([
+            'n_agro' => 'Número de aplicaciones de agroquímicos (órdenes distintas)',
+            'n_fert' => 'Número de aplicaciones de fertilizantes (órdenes distintas)',
+        ] as $key => $title) {
+            if ($entry = self::compare('aplicaciones', $title, 'aplic.', $values($key), 0)) {
+                $out[] = $entry;
+            }
+        }
+        $wetting = array_filter($values('wetting_avg'), fn($v) => $v !== null);
+        if ($entry = self::compare('aplicaciones', 'Mojamiento real promedio de las aplicaciones de agroquímicos', 'L/ha', $wetting, 0)) {
+            $out[] = $entry;
+        }
+
+        $keys = [];
+        foreach ($profiles as $p) {
+            $keys = array_unique(array_merge($keys, array_keys($p['applications'])));
+        }
+
+        $entries = [];
+        foreach ($keys as $key) {
+            $key = (string) $key;
+            $stats = $detail = $text = [];
+            $name = null;
+            foreach ($profiles as $p) {
+                $list = $p['applications'][$key] ?? [];
+                $name ??= $p['names'][$key] ?? null;
+                if (!$list) {
+                    $text[$p['label']] = 'sin aplicaciones';
+                    continue;
+                }
+
+                $dates = array_values(array_filter(array_column($list, 'fecha')));
+                $units = array_unique(array_column($list, 'unidad_dosis'));
+                $doses = array_filter(array_column($list, 'dosis_planificada'), fn($v) => $v !== null);
+                $wettings = array_filter(array_column($list, 'mojamiento_real_l_ha'), fn($v) => $v !== null);
+                $stat = [
+                    'orders' => count(array_unique(array_map(fn($a) => $a['tipo'] . $a['orden'], $list))),
+                    'first' => $dates ? min($dates) : null,
+                    'last' => $dates ? max($dates) : null,
+                    'dose' => count($units) === 1 && $doses ? array_sum($doses) / count($doses) : null,
+                    'unit' => count($units) === 1 ? reset($units) : null,
+                ];
+                $stats[$p['label']] = $stat;
+                $detail[$p['label']] = array_slice($list, 0, self::MAX_APPLICATIONS);
+
+                $parts = [$stat['orders'] . ' aplic.'];
+                if ($stat['dose'] !== null) {
+                    $parts[] = 'dosis prom. ' . rtrim(rtrim(number_format($stat['dose'], 4, ',', '.'), '0'), ',') . ' ' . $stat['unit'];
+                }
+                if ($stat['first']) {
+                    $parts[] = 'del ' . $stat['first'] . ' al ' . $stat['last'];
+                }
+                if ($wettings) {
+                    $parts[] = 'mojamiento real prom. ' . round(array_sum($wettings) / count($wettings)) . ' L/ha';
+                }
+                $text[$p['label']] = implode(' · ', $parts);
+            }
+
+            $onlyInSome = count($stats) < count($profiles);
+            $orders = array_column($stats, 'orders');
+            $ordersDiff = $orders ? max($orders) - min($orders) : 0;
+
+            $doseDiffPct = 0.0;
+            $units = array_unique(array_column($stats, 'unit'));
+            $doses = array_filter(array_column($stats, 'dose'), fn($v) => $v !== null);
+            if (count($stats) > 1 && count($units) === 1 && count($doses) === count($stats) && min($doses) > 0) {
+                $doseDiffPct = (max($doses) - min($doses)) / min($doses) * 100;
+            }
+
+            $gapDays = 0;
+            foreach (['first', 'last'] as $edge) {
+                $days = array_map(fn($s) => (int) (strtotime($s[$edge]) / 86400), array_filter($stats, fn($s) => $s[$edge]));
+                if (count($days) > 1) {
+                    $gapDays = max($gapDays, max($days) - min($days));
+                }
+            }
+
+            $relevant = $onlyInSome || $ordersDiff > 0 || $doseDiffPct >= self::MIN_PCT || $gapDays >= self::MIN_APPLICATION_DAYS;
+            if (!$relevant) {
+                continue;
+            }
+
+            $entries[] = [
+                'score' => ($onlyInSome ? 1000 : 0) + $ordersDiff * 10 + $doseDiffPct + $gapDays / 10,
+                'entry' => [
+                    'tipo' => 'aplicaciones',
+                    'concepto' => 'Programa de aplicación: ' . ($name ?? "producto #$key"),
+                    'valores' => $text,
+                    'solo_en_algunos' => $onlyInSome,
+                    'aplicaciones' => $detail,
+                ],
+            ];
+        }
+
+        usort($entries, fn($a, $b) => $b['score'] <=> $a['score']);
+
+        return array_merge($out, array_column(array_slice($entries, 0, self::MAX_APPLICATION_PRODUCTS), 'entry'));
     }
 
     private static function levelDifferences(array $profiles, string $level, string $title, float $minAmount, int $limit): array
@@ -278,7 +410,7 @@ class CostCenterFindings
 
         $entries = [];
         foreach ($keys as $key) {
-            $byCc = $detail = $applications = [];
+            $byCc = $detail = [];
             $name = null;
             foreach ($profiles as $p) {
                 $product = $p['products'][$key] ?? null;
@@ -288,10 +420,6 @@ class CostCenterFindings
                     $dose = $p['dosage'][(string) ($product['product_id'] ?? '')] ?? null;
                     if ($dose) {
                         $detail[$p['label']] = $dose;
-                    }
-                    $list = $p['applications'][(string) ($product['product_id'] ?? '')] ?? null;
-                    if ($list) {
-                        $applications[$p['label']] = array_slice($list, 0, self::MAX_APPLICATIONS);
                     }
                 }
             }
@@ -305,9 +433,6 @@ class CostCenterFindings
                 $entry['solo_en_algunos'] = $onlyInSome;
                 if ($detail) {
                     $entry['consumo_acumulado'] = $detail;
-                }
-                if ($applications) {
-                    $entry['aplicaciones'] = $applications;
                 }
                 $entries[] = $entry;
             }
