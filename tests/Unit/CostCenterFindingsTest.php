@@ -123,6 +123,32 @@ class CostCenterFindingsTest extends TestCase
         $this->assertNull($this->find($close, 'Período de cosecha (inicio a término)'));
     }
 
+    public function test_sends_each_application_with_its_date_dose_and_wetting_to_the_ai(): void
+    {
+        $a = $this->costCenter(1, 'A', [
+            'dosis_por_orden' => [
+                ['product_id' => 10, 'orden_id' => 3, 'tipo_orden' => 'aplicación', 'fecha' => '2026-01-10', 'dosis' => '0.7500', 'unidad' => 'LT', 'base' => 'ha', 'mojamiento_real' => 1500],
+                ['product_id' => 10, 'orden_id' => 4, 'tipo_orden' => 'aplicación', 'fecha' => '2026-02-10', 'dosis' => '0.6500', 'unidad' => 'LT', 'base' => 'ha', 'mojamiento_real' => null],
+            ],
+            'agroquimicos' => [['productos' => [['product_id' => 10, 'dosis_ha' => 1.4, 'unidad' => 'LT', 'n_aplicaciones' => 2]]]],
+        ]);
+        $b = $this->costCenter(2, 'B', ['costos_detalle' => [[
+            'level1_id' => 1, 'level1' => 'Costos Directos', 'level2_id' => 2, 'level2' => 'Agroquimicos', 'level3_id' => 3, 'level3' => 'Fungicidas',
+            'product_id' => 10, 'producto' => 'Fungicida A', 'unidad' => 'LT', 'cantidad' => 20, 'monto' => 2000000.0,
+        ]]]);
+
+        $product = $this->find(CostCenterFindings::build([$a, $b]), 'Producto: Fungicida A');
+
+        $this->assertSame(
+            ['fecha' => '2026-01-10', 'tipo' => 'aplicación', 'orden' => 3, 'dosis_planificada' => 0.75, 'unidad_dosis' => 'LT/ha', 'mojamiento_real_l_ha' => 1500],
+            $product['aplicaciones']['A'][0]
+        );
+        $this->assertSame(0.65, $product['aplicaciones']['A'][1]['dosis_planificada']);
+        $this->assertNull($product['aplicaciones']['A'][1]['mojamiento_real_l_ha']);
+        $this->assertArrayNotHasKey('B', $product['aplicaciones']);
+        $this->assertSame(2, $product['consumo_acumulado']['A']['n_aplicaciones']);
+    }
+
     public function test_warns_when_a_cost_center_has_no_processed_production(): void
     {
         $a = $this->costCenter(1, 'A');

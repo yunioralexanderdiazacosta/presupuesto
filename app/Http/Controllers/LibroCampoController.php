@@ -6,6 +6,7 @@ use App\Models\AgrochemicalOutflow;
 use App\Models\ApplicationOrder;
 use App\Models\CostCenter;
 use App\Models\Product;
+use App\Support\ApplicationMojamiento;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Http\Request;
 use Barryvdh\DomPDF\Facade\Pdf;
@@ -154,9 +155,7 @@ class LibroCampoController extends Controller
                 if ($order && $order->orderCostCenters) {
                     $superficieTotalAplicada = $order->orderCostCenters->sum(fn($occ) => $occ->costCenter->surface ?? 0);
                 }
-                $mojamientoReal = $superficieTotalAplicada > 0
-                    ? round(($maquinadas * $volumenEquipo) / $superficieTotalAplicada)
-                    : null;
+                $mojamientoReal = ApplicationMojamiento::real((float) $maquinadas, (float) $volumenEquipo, (float) $superficieTotalAplicada);
 
                 return [
                     'fecha_aplic' => $fechaAplic,

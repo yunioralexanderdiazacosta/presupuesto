@@ -7,6 +7,16 @@
 
 export const changelog = [
   {
+    fecha: '2026-12-13',
+    titulo: 'Análisis Comparativo de Cuarteles — Dosis por orden',
+    items: [
+      'La comparación muestra la dosis planificada de cada orden de aplicación o fertilización ejecutada, en lugar de sumar las dosis.',
+      'Cada dosis muestra la fecha registrada para la aplicación.',
+      'Las aplicaciones de agroquímicos también muestran el mojamiento real.',
+      'El análisis con IA ahora considera la fecha, la dosis y el mojamiento de cada aplicación, y no solo el total acumulado por producto.',
+    ]
+  },
+  {
     fecha: '2026-12-12',
     titulo: 'Análisis Comparativo de Cuarteles — Comparación en tabla con detalle por niveles',
     items: [

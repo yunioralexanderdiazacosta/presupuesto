@@ -7,6 +7,7 @@ use App\Models\CostCenter;
 use App\Models\CostCenterVariety;
 use App\Models\FertilizerOutflow;
 use App\Models\FruitClassificationType;
+use App\Support\ApplicationMojamiento;
 use App\Support\DispatchAllocation;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -53,6 +54,7 @@ class CostCenterComparisonService
                 'costos_detalle' => $this->getCostosDetalle($teamId, $seasonId, $id),
                 'agroquimicos' => $this->getAgroquimicosDetalle($teamId, $seasonId, $id, $surface),
                 'fertilizantes' => $this->getFertilizantesDetalle($teamId, $seasonId, $id, $surface),
+                'dosis_por_orden' => $this->getDosisPorOrden($teamId, $seasonId, $id),
             ];
         })->values();
     }
@@ -276,6 +278,90 @@ class CostCenterComparisonService
             ->get();
 
         return $this->buildProductDetail($rows, 'fertilizer_order_id', $surface);
+    }
+
+    private function getDosisPorOrden($teamId, $seasonId, $ccId): Collection
+    {
+        $aplicaciones = DB::table('agrochemical_outflows')
+            ->where('team_id', $teamId)
+            ->where('season_id', $seasonId)
+            ->where('cost_center_id', $ccId)
+            ->select('application_order_id', 'product_id', 'date')
+            ->selectRaw('MIN(id) as first_outflow_id')
+            ->groupBy('application_order_id', 'product_id', 'date');
+
+        $superficies = DB::table('application_order_cost_center as cc')
+            ->join('cost_centers as c', 'c.id', '=', 'cc.cost_center_id')
+            ->join('application_orders as orden', 'orden.id', '=', 'cc.application_order_id')
+            ->where('orden.team_id', $teamId)
+            ->where('orden.season_id', $seasonId)
+            ->select('cc.application_order_id')
+            ->selectRaw('SUM(c.surface) as surface')
+            ->groupBy('cc.application_order_id');
+
+        $agroquimicos = DB::table('application_order_product as op')
+            ->join('application_orders as o', 'o.id', '=', 'op.application_order_id')
+            ->join('products as p', 'p.id', '=', 'op.product_id')
+            ->leftJoin('units as u', 'u.id', '=', DB::raw('COALESCE(op.unit_id, p.unit_id)'))
+            ->joinSub($aplicaciones, 'a', function ($join) {
+                $join->on('a.application_order_id', '=', 'o.id')
+                    ->on('a.product_id', '=', 'op.product_id');
+            })
+            ->join('agrochemical_outflows as salida', 'salida.id', '=', 'a.first_outflow_id')
+            ->leftJoinSub($superficies, 's', 's.application_order_id', '=', 'o.id')
+            ->where('o.team_id', $teamId)
+            ->where('o.season_id', $seasonId)
+            ->select('op.product_id', 'o.id as orden_id', 'a.date as fecha', 'op.tipo_dosis', 'op.dosis_por_100', 'op.dosis_por_hectarea', 'u.name as unidad', 'salida.maquinadas', 'o.volume', 's.surface')
+            ->get()
+            ->map(fn($row) => [
+                'product_id' => $row->product_id,
+                'orden_id' => $row->orden_id,
+                'tipo_orden' => 'aplicación',
+                'fecha' => $row->fecha,
+                'dosis' => $row->tipo_dosis === 'por_100_litros' ? $row->dosis_por_100 : $row->dosis_por_hectarea,
+                'unidad' => $row->unidad,
+                'base' => $row->tipo_dosis === 'por_100_litros' ? '100 L' : 'ha',
+                'mojamiento_real' => $row->maquinadas !== null && $row->volume !== null
+                    ? ApplicationMojamiento::real((float) $row->maquinadas, (float) $row->volume, (float) $row->surface)
+                    : null,
+            ]);
+
+        $salidasFertilizantes = DB::table('fertilizer_outflows')
+            ->where('team_id', $teamId)
+            ->where('season_id', $seasonId)
+            ->select('fertilizer_order_id', 'product_id', 'date')
+            ->distinct();
+
+        $fertilizantes = DB::table('fertilizer_order_product as op')
+            ->join('fertilizer_orders as o', 'o.id', '=', 'op.fertilizer_order_id')
+            ->join('products as p', 'p.id', '=', 'op.product_id')
+            ->leftJoin('units as u', 'u.id', '=', DB::raw('COALESCE(op.unit_id, p.unit_id)'))
+            ->joinSub($salidasFertilizantes, 'f', function ($join) {
+                $join->on('f.fertilizer_order_id', '=', 'o.id')
+                    ->on('f.product_id', '=', 'op.product_id');
+            })
+            ->where('o.team_id', $teamId)
+            ->where('o.season_id', $seasonId)
+            ->whereExists(function ($query) use ($ccId) {
+                $query->selectRaw('1')->from('fertilizer_order_cost_center as cc')
+                    ->whereColumn('cc.fertilizer_order_id', 'o.id')
+                    ->where('cc.cost_center_id', $ccId);
+            })
+            ->select('op.product_id', 'o.id as orden_id', 'f.date as fecha', 'op.dosis_por_hectarea', 'u.name as unidad')
+            ->get()
+            ->map(fn($row) => [
+                'product_id' => $row->product_id,
+                'orden_id' => $row->orden_id,
+                'tipo_orden' => 'fertilización',
+                'fecha' => $row->fecha,
+                'dosis' => $row->dosis_por_hectarea,
+                'unidad' => $row->unidad,
+                'base' => 'ha',
+            ]);
+
+        return $agroquimicos->concat($fertilizantes)
+            ->sortBy([['fecha', 'asc'], ['orden_id', 'asc']])
+            ->values();
     }
 
     /**

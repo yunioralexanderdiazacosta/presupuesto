@@ -28,6 +28,9 @@ class CostCenterFindings
     private const MAX_LEVEL3 = 10;
     private const MAX_PRODUCTS = 12;
 
+    /** Máximo de aplicaciones detalladas por producto y cuartel que se entregan a la IA */
+    private const MAX_APPLICATIONS = 10;
+
     /** Menor a mayor: "2J o mayor" es rango 4 en adelante */
     private const MIN_RANK_2J = 4;
 
@@ -94,11 +97,27 @@ class CostCenterFindings
             foreach (array_merge($cc['agroquimicos'] ?? [], $cc['fertilizantes'] ?? []) as $sub) {
                 foreach ($sub['productos'] ?? [] as $p) {
                     $dosage[(string) $p['product_id']] = [
-                        'dosis_ha' => $p['dosis_ha'],
+                        'cantidad_acumulada_por_ha' => $p['dosis_ha'],
                         'unidad' => $p['unidad'],
                         'n_aplicaciones' => $p['n_aplicaciones'],
                     ];
                 }
+            }
+
+            // Dosis de cada orden con su fecha y, en agroquímicos, el mojamiento real
+            $applications = [];
+            foreach ($cc['dosis_por_orden'] ?? [] as $d) {
+                $application = [
+                    'fecha' => !empty($d['fecha']) ? substr((string) $d['fecha'], 0, 10) : null,
+                    'tipo' => $d['tipo_orden'],
+                    'orden' => $d['orden_id'],
+                    'dosis_planificada' => ($d['dosis'] ?? null) === null ? null : (float) $d['dosis'],
+                    'unidad_dosis' => (($d['unidad'] ?? '') ?: 'unidad') . '/' . $d['base'],
+                ];
+                if ($d['tipo_orden'] === 'aplicación') {
+                    $application['mojamiento_real_l_ha'] = $d['mojamiento_real'] ?? null;
+                }
+                $applications[(string) $d['product_id']][] = $application;
             }
 
             $calibre = [];
@@ -124,6 +143,7 @@ class CostCenterFindings
                 'level3' => array_map($perHa, $level3),
                 'products' => array_map(fn($p) => $p + ['costo_ha' => $perHa($p['monto'])], $products),
                 'dosage' => $dosage,
+                'applications' => $applications,
                 'resumen' => self::summary($label, $cc, $surface, $kgHa, $costHa, $calibre, $perHa, $level1, $level2),
             ];
         }, $costCenters);
@@ -258,7 +278,7 @@ class CostCenterFindings
 
         $entries = [];
         foreach ($keys as $key) {
-            $byCc = $detail = [];
+            $byCc = $detail = $applications = [];
             $name = null;
             foreach ($profiles as $p) {
                 $product = $p['products'][$key] ?? null;
@@ -268,6 +288,10 @@ class CostCenterFindings
                     $dose = $p['dosage'][(string) ($product['product_id'] ?? '')] ?? null;
                     if ($dose) {
                         $detail[$p['label']] = $dose;
+                    }
+                    $list = $p['applications'][(string) ($product['product_id'] ?? '')] ?? null;
+                    if ($list) {
+                        $applications[$p['label']] = array_slice($list, 0, self::MAX_APPLICATIONS);
                     }
                 }
             }
@@ -280,7 +304,10 @@ class CostCenterFindings
             if ($entry) {
                 $entry['solo_en_algunos'] = $onlyInSome;
                 if ($detail) {
-                    $entry['dosis_y_aplicaciones'] = $detail;
+                    $entry['consumo_acumulado'] = $detail;
+                }
+                if ($applications) {
+                    $entry['aplicaciones'] = $applications;
                 }
                 $entries[] = $entry;
             }

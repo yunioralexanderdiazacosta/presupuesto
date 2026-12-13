@@ -164,23 +164,37 @@ function decorate(map) {
         .sort((a, b) => b.perHa.reduce((s, v) => s + v, 0) - a.perHa.reduce((s, v) => s + v, 0));
 }
 
-// Dosis por hectárea y N° de aplicaciones (agroquímicos y fertilizantes), por cuartel y producto
+// Dosis indicadas en las órdenes ejecutadas, por cuartel y producto
 const productDetail = computed(() =>
     props.costCenters.map(cc => {
         const map = new Map();
-        [...(cc.agroquimicos || []), ...(cc.fertilizantes || [])].forEach(sub =>
-            (sub.productos || []).forEach(p => map.set(String(p.product_id), p))
-        );
+        (cc.dosis_por_orden || []).forEach(d => {
+            const key = String(d.product_id);
+            if (!map.has(key)) map.set(key, []);
+            map.get(key).push(d);
+        });
         return map;
     })
 );
 
 function productSubs(node) {
     return node.perHa.map((_, i) => {
-        const d = node.productId != null ? productDetail.value[i].get(String(node.productId)) : null;
-        if (d) return `${fmtNum(d.dosis_ha, 2)} ${d.unidad}/ha · ${d.n_aplicaciones} aplic.`;
+        const doses = node.productId != null ? productDetail.value[i].get(String(node.productId)) : null;
+        if (doses?.length) {
+            const lines = doses.map(d => {
+                const dose = d.dosis == null
+                    ? 'dosis no disponible'
+                    : `${Number(d.dosis).toLocaleString('es-CL', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} ${d.unidad || 'unidad'}/${d.base}`;
+                const date = d.fecha ? d.fecha.slice(0, 10).split('-').reverse().join('/') : 'fecha no disponible';
+                const wetting = d.tipo_orden === 'aplicación'
+                    ? ` · Mojamiento real: ${d.mojamiento_real == null ? 'no disponible' : `${fmtNum(d.mojamiento_real)} L/ha`}`
+                    : '';
+                return `${date} · Orden ${d.tipo_orden} #${d.orden_id}: ${dose}${wetting}`;
+            });
+            return `Dosis planificadas:\n${lines.join('\n')}`;
+        }
         if (node.qty[i] > 0 && surfaces.value[i] > 0) {
-            return `${fmtNum(node.qty[i] / surfaces.value[i], 2)} ${node.unit}/ha`.trim();
+            return `${fmtNum(node.qty[i] / surfaces.value[i], 2)} ${node.unit}/ha total`.trim();
         }
         return '';
     });
@@ -846,6 +860,7 @@ function rowClass(row) {
     margin-top: 1px;
     font-size: 0.68rem;
     color: #748194;
+    white-space: pre-line;
 }
 .mini-bar {
     width: 100%;

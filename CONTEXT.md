@@ -18,6 +18,9 @@ Este proyecto es un sistema de gestión presupuestaria agrícola desarrollado en
 - Los componentes compartidos deben ser robustos ante props faltantes.
 - Todos los selects en formularios deben implementarse usando el componente Multiselect de Vue (`@vueform/multiselect`), nunca el nativo ni otros plugins.
 - Al guardar o editar cualquier entidad mediante formularios, siempre se debe mostrar un mensaje de confirmación usando SweetAlert (Swal.fire), siguiendo el estándar visual del sistema.
+- En la comparación de cuarteles, las dosis por producto corresponden a lo indicado en cada orden con salida registrada, no a una dosis efectivamente aplicada; la fecha proviene de la salida. Se conserva la unidad y la base de la orden (por hectárea o por 100 litros). Para fertilizantes, la orden relaciona los cuarteles aunque la salida solo guarde el primero.
+- El mojamiento real de una aplicación de agroquímicos usa maquinadas × volumen del equipo ÷ superficie total de los cuarteles de la orden, redondeado a litros por hectárea, igual que en el Libro de Campo.
+- El análisis con IA de cuarteles recibe, por producto con diferencia de costo, cada aplicación (fecha, dosis de la orden y mojamiento real, máximo 10 por cuartel) en `aplicaciones`; `consumo_acumulado` es el total consumido por hectárea y no debe interpretarse como dosis de una aplicación.
 
 ### Jerarquía de niveles y filtrado por equipo
 - **Estructura jerárquica**: El sistema usa una jerarquía de 4 niveles: `Level1` -> `Level2` -> `Level3` -> `Level4`
