@@ -25,12 +25,15 @@ class ExtractInvoiceFromPdfController extends Controller
     public function __invoke(Request $request)
     {
         $request->validate([
-            'pdf' => 'required|file|mimes:pdf|max:10240'
+            'pdf' => 'required|file|mimes:pdf,jpg,jpeg,png|max:10240'
         ]);
 
         try {
-            // 1. Extraer datos del PDF con Mindee
-            $ocrData = $this->ocrService->extractFromPdf($request->file('pdf'));
+            $file = $request->file('pdf');
+            $isPdf = $file->getMimeType() === 'application/pdf';
+            $ocrData = $isPdf
+                ? $this->ocrService->extractFromPdf($file)
+                : $this->ocrService->extractInvoiceFromImage($file);
 
             Log::info('📊 Datos extraídos del OCR', [
                 'supplier_name' => $ocrData['supplier_name'],
@@ -45,10 +48,14 @@ class ExtractInvoiceFromPdfController extends Controller
             $companyReason = $this->findCompanyReason($ocrData);
 
             // 4. Detectar tipo de documento
-            $typeDocument = $this->findTypeDocument($ocrData);
+            $typeDocument = $isPdf || !empty($ocrData['document_type'])
+                ? $this->findTypeDocument($ocrData, $isPdf)
+                : null;
 
             // 5. Detectar tipo de pago desde el texto del PDF
-            $paymentInfo = $this->detectPaymentType($ocrData);
+            $paymentInfo = $isPdf || !empty($ocrData['full_text'])
+                ? $this->detectPaymentType($ocrData)
+                : ['type' => null, 'term' => null];
 
             // 6. Emparejar líneas de productos con productos de la BD
             $matchedProducts = $this->matchProducts($ocrData['product_lines'] ?? []);
@@ -72,7 +79,9 @@ class ExtractInvoiceFromPdfController extends Controller
                     'customer_name' => $ocrData['customer_name'],
                     'customer_rut' => $ocrData['customer_tax_id'],
                     'document_type' => $ocrData['document_type'],
-                    'payment_detected' => $paymentInfo['type'] == 2 ? 'Contado' : 'Crédito',
+                    'payment_detected' => $paymentInfo['type'] === null
+                        ? 'No detectado'
+                        : ($paymentInfo['type'] == 2 ? 'Contado' : 'Crédito'),
                 ],
                 'confidence' => [
                     'supplier' => $supplier ? 0.95 : 0,
@@ -82,10 +91,12 @@ class ExtractInvoiceFromPdfController extends Controller
                 ]
             ]);
 
-        } catch (\Exception $e) {
+        } catch (\Throwable $e) {
+            Log::error('Error al procesar documento de factura', ['error' => $e->getMessage()]);
+
             return response()->json([
                 'success' => false,
-                'message' => 'Error al procesar el PDF: ' . $e->getMessage()
+                'message' => 'No se pudo procesar el documento. Revisa el archivo e inténtalo nuevamente.'
             ], 500);
         }
     }
@@ -199,14 +210,14 @@ class ExtractInvoiceFromPdfController extends Controller
         return null;
     }
 
-    private function findTypeDocument($ocrData)
+    private function findTypeDocument($ocrData, bool $useDefault = true)
     {
         $documentType = $ocrData['document_type'] ?? '';
         $documentTypeLower = strtolower(trim($documentType));
         
         if (empty($documentTypeLower)) {
             // Por defecto: Factura (id=1)
-            return TypeDocument::find(1);
+            return $useDefault ? TypeDocument::find(1) : null;
         }
 
         // Mapeo directo: texto detectado por IA → ID en la tabla type_documents
@@ -243,7 +254,7 @@ class ExtractInvoiceFromPdfController extends Controller
         $found = TypeDocument::whereRaw('LOWER(name) LIKE ?', ["%{$documentTypeLower}%"])->first();
         
         // Si nada matchea, devolver Factura por defecto
-        return $found ?? TypeDocument::find(1);
+        return $found ?? ($useDefault ? TypeDocument::find(1) : null);
     }
 
     private function detectPaymentType($ocrData)

@@ -220,7 +220,7 @@ const handleDataExtracted = (result) => {
     if (data.supplier_id) props.form.supplier_id = data.supplier_id;
     if (data.company_reason_id) props.form.company_reason_id = data.company_reason_id;
     if (data.payment_type) props.form.payment_type = data.payment_type;
-    if (data.payment_term !== undefined) props.form.payment_term = data.payment_term;
+    if (data.payment_term !== undefined && data.payment_term !== null) props.form.payment_term = data.payment_term;
 
     // Autocompletar productos si se extrajeron del PDF
     const toTitleCase = (str) => str.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
@@ -258,8 +258,8 @@ const handleSupplierNotFound = (supplierData) => {
     Swal.fire({
         title: '⚠️ Proveedor no encontrado',
         html: `
-            El proveedor <strong>${supplierData.name || 'Sin nombre'}</strong><br>
-            (RUT: ${supplierData.rut || 'Sin RUT'}) no está registrado.
+            El proveedor <strong>${escapeHtml(supplierData.name || 'Sin nombre')}</strong><br>
+            (RUT: ${escapeHtml(supplierData.rut || 'Sin RUT')}) no está registrado.
             <br><br>¿Deseas crearlo ahora?
         `,
         icon: 'warning',

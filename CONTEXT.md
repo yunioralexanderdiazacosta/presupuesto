@@ -16,6 +16,7 @@ Este proyecto es un sistema de gestión presupuestaria agrícola desarrollado en
 - El usuario solo puede ver y operar sobre los datos de su equipo y temporada activa (eliegida siemprea al incio de la sesion en el mal llamado "select-budget").
 - Los módulos deben ser escalables y seguir el patrón de "servicios o invoices" para facilitar el mantenimiento.
 - Los componentes compartidos deben ser robustos ante props faltantes.
+- En facturas se puede autocompletar desde PDF con texto o desde una foto JPG/PNG; las fotos usan la misma extracción de campos y líneas de producto que los PDF. Los datos se revisan antes de guardar.
 - Todos los selects en formularios deben implementarse usando el componente Multiselect de Vue (`@vueform/multiselect`), nunca el nativo ni otros plugins.
 - Al guardar o editar cualquier entidad mediante formularios, siempre se debe mostrar un mensaje de confirmación usando SweetAlert (Swal.fire), siguiendo el estándar visual del sistema.
 - En la comparación de cuarteles, las dosis por producto corresponden a lo indicado en cada orden con salida registrada, no a una dosis efectivamente aplicada; la fecha proviene de la salida. Se conserva la unidad y la base de la orden (por hectárea o por 100 litros). Para fertilizantes, la orden relaciona los cuarteles aunque la salida solo guarde el primero.

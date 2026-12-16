@@ -8,6 +8,14 @@
 export const changelog = [
   {
     fecha: '2026-12-16',
+    titulo: 'Facturas — Lectura de fotos con IA',
+    items: [
+      'Al ingresar o editar una factura puedes tomar o subir una foto para completar sus datos y productos, además de seguir utilizando archivos PDF.',
+      'Los datos detectados se pueden revisar y corregir antes de guardar.',
+    ]
+  },
+  {
+    fecha: '2026-12-16',
     titulo: 'Rendiciones de Gastos — Lectura de comprobantes con IA',
     items: [
       'Al adjuntar una foto puedes leer el comprobante con IA para completar los datos del formulario; revisa y confirma la información antes de guardar.',

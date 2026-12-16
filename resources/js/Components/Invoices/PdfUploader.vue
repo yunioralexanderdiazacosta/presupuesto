@@ -8,15 +8,28 @@ const emit = defineEmits(['extracted', 'supplierNotFound']);
 const isProcessing = ref(false);
 const uploadProgress = ref(0);
 const pdfInput = ref(null);
+const cameraInput = ref(null);
 const fileName = ref('');
 const isDragging = ref(false);
+const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+));
 
 const handlePdfUpload = async (file) => {
-    if (!file || file.type !== 'application/pdf') {
+    if (!file || !['application/pdf', 'image/jpeg', 'image/png'].includes(file.type)) {
         Swal.fire({
             icon: 'error',
             title: 'Archivo inválido',
-            text: 'Por favor selecciona un archivo PDF válido'
+            text: 'Selecciona un PDF o una imagen JPG o PNG.'
+        });
+        return;
+    }
+
+    if (file.size > 10 * 1024 * 1024) {
+        Swal.fire({
+            icon: 'error',
+            title: 'Archivo demasiado grande',
+            text: 'El archivo debe pesar como máximo 10 MB.'
         });
         return;
     }
@@ -68,13 +81,14 @@ const handlePdfUpload = async (file) => {
                 title: '¡Datos extraídos!',
                 html: `
                     <div class="text-start">
-                        <p class="mb-2"><strong>✓ Fecha:</strong> ${result.data.date || 'No detectada'}</p>
-                        <p class="mb-2"><strong>✓ N° Documento:</strong> ${result.data.number_document || 'No detectado'}</p>
-                        <p class="mb-2"><strong>✓ Tipo Documento:</strong> ${result.data.type_document_id ? 'Detectado' : 'Por defecto'}</p>
+                        <p class="mb-2"><strong>✓ Fecha:</strong> ${escapeHtml(result.data.date || 'No detectada')}</p>
+                        <p class="mb-2"><strong>✓ N° Documento:</strong> ${escapeHtml(result.data.number_document || 'No detectado')}</p>
+                        <p class="mb-2"><strong>✓ Tipo Documento:</strong> ${result.data.type_document_id ? 'Detectado' : 'No detectado'}</p>
                         <p class="mb-2"><strong>✓ Proveedor:</strong> ${result.data.supplier_id ? 'Encontrado' : 'No encontrado'}</p>
                         <p class="mb-2"><strong>✓ RUT Empresa:</strong> ${result.data.company_reason_id ? 'Encontrado' : 'No encontrado'}</p>
                         <p class="mb-2"><strong>✓ Forma de Pago:</strong> <span class="badge ${result.raw.payment_detected === 'Contado' ? 'bg-success' : 'bg-warning'}">${result.raw.payment_detected}</span> ${result.data.payment_term > 0 ? `(${result.data.payment_term} días)` : ''}</p>
                         ${productCount > 0 ? `<p class="mb-0"><strong>✓ Productos:</strong> ${matchedCount}/${productCount} identificados</p>` : '<p class="mb-0 text-muted"><em>No se detectaron líneas de productos</em></p>'}
+                        <p class="mt-2 mb-0">Revisa los datos antes de guardar.</p>
                     </div>
                 `,
                 confirmButtonText: 'Continuar',
@@ -83,11 +97,11 @@ const handlePdfUpload = async (file) => {
         }
 
     } catch (error) {
-        console.error('Error al procesar PDF:', error);
+        console.error('Error al procesar documento:', error);
         Swal.fire({
             icon: 'error',
-            title: 'Error al procesar PDF',
-            text: error.response?.data?.message || 'Ocurrió un error al extraer los datos del PDF'
+            title: 'Error al procesar documento',
+            text: error.response?.data?.message || 'Ocurrió un error al extraer los datos del documento.'
         });
     } finally {
         isProcessing.value = false;
@@ -98,6 +112,7 @@ const handlePdfUpload = async (file) => {
 
 const onFileChange = (event) => {
     const file = event.target.files[0];
+    event.target.value = '';
     if (file) handlePdfUpload(file);
 };
 
@@ -135,9 +150,9 @@ const triggerFileInput = () => {
                 </div>
                 <div class="col">
                     <h6 class="mb-0 fw-bold text-dark">
-                        Autocompletar con PDF
+                        Autocompletar con PDF o foto
                     </h6>
-                    <small class="text-muted">Extrae datos automáticamente</small>
+                    <small class="text-muted">Extrae datos con IA; revisa los resultados antes de guardar.</small>
                 </div>
                 
                 <!-- Botón de subida compacto -->
@@ -145,7 +160,15 @@ const triggerFileInput = () => {
                     <input
                         ref="pdfInput"
                         type="file"
-                        accept="application/pdf"
+                        accept="application/pdf,image/jpeg,image/png"
+                        @change="onFileChange"
+                        class="d-none"
+                    />
+                    <input
+                        ref="cameraInput"
+                        type="file"
+                        accept="image/jpeg,image/png"
+                        capture="environment"
                         @change="onFileChange"
                         class="d-none"
                     />
@@ -157,7 +180,16 @@ const triggerFileInput = () => {
                         class="btn btn-primary btn-sm"
                     >
                         <i class="fas fa-upload me-1"></i>
-                        Subir PDF
+                        Subir PDF o foto
+                    </button>
+                    <button
+                        v-if="!isProcessing"
+                        type="button"
+                        @click="cameraInput.click()"
+                        class="btn btn-primary btn-sm ms-1"
+                    >
+                        <i class="fas fa-camera me-1"></i>
+                        Tomar foto
                     </button>
                     
                     <button 
