@@ -104,6 +104,7 @@ use App\Http\Controllers\Products2\DeleteProduct2Controller;
     use App\Http\Controllers\ExpenseReports\ShowExpenseReportController;
     use App\Http\Controllers\ExpenseReports\DeleteExpenseReportController;
     use App\Http\Controllers\ExpenseReports\StoreExpenseReportItemController;
+    use App\Http\Controllers\ExpenseReports\ExtractExpenseReportItemController;
     use App\Http\Controllers\ExpenseReports\UpdateExpenseReportItemController;
     use App\Http\Controllers\ExpenseReports\DeleteExpenseReportItemController;
     use App\Http\Controllers\ExpenseReports\UpdateExpenseReportStatusController;
@@ -1054,6 +1055,7 @@ Route::middleware([
     Route::delete('/expense-reports/{expenseReport}', DeleteExpenseReportController::class)->name('expense-reports.delete');
     Route::patch('/expense-reports/{expenseReport}/status', UpdateExpenseReportStatusController::class)->name('expense-reports.update-status');
     Route::post('/expense-reports/{expenseReport}/items', StoreExpenseReportItemController::class)->name('expense-reports.items.store');
+    Route::post('/expense-reports/{expenseReport}/items/extract', ExtractExpenseReportItemController::class)->name('expense-reports.items.extract');
     Route::put('/expense-report-items/{item}', UpdateExpenseReportItemController::class)->name('expense-reports.items.update');
     Route::delete('/expense-report-items/{item}', DeleteExpenseReportItemController::class)->name('expense-reports.items.delete');
     Route::get('/expense-reports-export', ExportExpenseReportsController::class)->name('expense-reports.export');

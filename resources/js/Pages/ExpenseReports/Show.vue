@@ -37,6 +37,7 @@ const itemForm = useForm({
 
 const fileInput = ref(null);
 const isCompressing = ref(false);
+const isReadingReceipt = ref(false);
 const fileSizeInfo = ref('');
 const editingItem = ref(null);
 const isEditingItem = computed(() => !!editingItem.value);
@@ -73,7 +74,7 @@ onMounted(() => {
     const modalEl = document.getElementById('addItemModal');
     if (modalEl) {
         modalEl.addEventListener('hide.bs.modal', (e) => {
-            if (isSubmittingItem.value) {
+            if (isSubmittingItem.value || isReadingReceipt.value) {
                 e.preventDefault();
             }
         });
@@ -201,6 +202,57 @@ const onFileChange = async (e) => {
     } else {
         itemForm.receipt = file;
         fileSizeInfo.value = `Tamaño: ${formatKB(originalSize)}`;
+    }
+};
+
+const readReceipt = async () => {
+    if (!itemForm.receipt || !itemForm.receipt.type.startsWith('image/')) {
+        Swal.fire('Selecciona una foto', 'La lectura automática está disponible para imágenes JPG o PNG.', 'info');
+        return;
+    }
+
+    isReadingReceipt.value = true;
+    const formData = new FormData();
+    formData.append('receipt', itemForm.receipt);
+
+    try {
+        const response = await axios.post(
+            route('expense-reports.items.extract', props.report.id),
+            formData
+        );
+        const data = response.data.data;
+
+        if (data.date) itemForm.date = data.date;
+        if (data.supplier_id) itemForm.supplier_id = data.supplier_id;
+        if (data.type_document_id) itemForm.type_document_id = data.type_document_id;
+        if (data.document_number) itemForm.document_number = data.document_number;
+        if (data.product_name) itemForm.product_name = data.product_name;
+        if (data.description) itemForm.description = data.description;
+        if (data.amount) itemForm.amount = data.amount;
+
+        const notices = [];
+        if (!data.supplier_id && data.supplier_name) {
+            notices.push(`No se encontró "${data.supplier_name}" en tus proveedores; selecciónalo manualmente.`);
+        }
+        if (!data.type_document_id) {
+            notices.push('Revisa y selecciona el tipo de documento.');
+        }
+
+        await Swal.fire({
+            icon: 'success',
+            title: 'Lectura lista',
+            text: notices.length
+                ? `${notices.join(' ')} Revisa los datos antes de guardar.`
+                : 'Revisa los datos completados antes de guardar.',
+        });
+    } catch (error) {
+        Swal.fire(
+            'No se pudo leer',
+            error.response?.data?.message || 'Revisa la foto e inténtalo nuevamente.',
+            'error'
+        );
+    } finally {
+        isReadingReceipt.value = false;
     }
 };
 
@@ -864,10 +916,22 @@ const pendingAmount = computed(() => formatCurrency(props.report.pending_amount)
                                             type="file" 
                                             ref="fileInput"
                                             class="form-control form-control-sm" 
-                                            accept="image/*,application/pdf"
+                                            accept="image/jpeg,image/png,application/pdf"
                                             capture="environment"
                                             @change="onFileChange"
                                         >
+                                        <button
+                                            v-if="itemForm.receipt?.type?.startsWith('image/')"
+                                            type="button"
+                                            class="btn btn-sm btn-outline-primary mt-2"
+                                            @click="readReceipt"
+                                            :disabled="isReadingReceipt || isCompressing"
+                                        >
+                                            <span v-if="isReadingReceipt">
+                                                <span class="spinner-border spinner-border-sm me-1" role="status"></span> leyendo...
+                                            </span>
+                                            <span v-else><i class="fas fa-wand-magic-sparkles me-1"></i>Leer con IA</span>
+                                        </button>
                                         <small v-if="isCompressing" class="text-primary d-block">
                                             <span class="spinner-border spinner-border-sm me-1" style="width: 0.7rem; height: 0.7rem;"></span>Optimizando foto...
                                         </small>

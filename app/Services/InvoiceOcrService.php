@@ -112,6 +112,93 @@ class InvoiceOcrService
         }
     }
 
+    public function extractFromImage($file): array
+    {
+        $apiKey = config('openai.api_key');
+        if (empty($apiKey)) {
+            throw new \RuntimeException('La API key de OpenAI no está configurada.');
+        }
+
+        $image = file_get_contents($file->getRealPath());
+        if ($image === false) {
+            throw new \RuntimeException('No se pudo leer la imagen del comprobante.');
+        }
+
+        $mimeType = $file->getMimeType();
+        if (!in_array($mimeType, ['image/jpeg', 'image/png'], true)) {
+            throw new \RuntimeException('La lectura automática admite imágenes JPG o PNG.');
+        }
+
+        $prompt = <<<'PROMPT'
+Lee este comprobante chileno y responde solo con un objeto JSON con estos campos:
+{
+  "date": "fecha de emisión YYYY-MM-DD o null",
+  "supplier_name": "nombre del proveedor o null",
+  "supplier_tax_id": "RUT del proveedor sin puntos ni guion o null",
+  "document_type": "tipo de documento, por ejemplo FACTURA o BOLETA, o null",
+  "document_type_code": "código SII del documento si aparece, como 33 o 39, o null",
+  "document_number": "folio o número del documento o null",
+  "product_name": "un solo producto o concepto principal, sin enumerar líneas, o null",
+  "description": "detalle breve del concepto si aparece o null",
+  "amount": null
+}
+Usa el total final a pagar, incluyendo impuestos, como amount. No inventes datos: si no se distinguen, usa null. Los montos deben ser números o null, sin símbolo de moneda ni separadores de miles.
+PROMPT;
+
+        $response = $this->makeHttpClient()->post('chat/completions', [
+            'json' => [
+                'model' => 'gpt-4o-mini',
+                'messages' => [
+                    [
+                        'role' => 'system',
+                        'content' => 'Extraes datos de comprobantes chilenos. Responde únicamente JSON válido.',
+                    ],
+                    [
+                        'role' => 'user',
+                        'content' => [
+                            ['type' => 'text', 'text' => $prompt],
+                            [
+                                'type' => 'image_url',
+                                'image_url' => [
+                                    'url' => 'data:' . $mimeType . ';base64,' . base64_encode($image),
+                                    'detail' => 'high',
+                                ],
+                            ],
+                        ],
+                    ],
+                ],
+                'response_format' => ['type' => 'json_object'],
+                'max_tokens' => 1000,
+                'temperature' => 0,
+            ],
+        ]);
+
+        $body = json_decode($response->getBody()->getContents(), true);
+        $content = $body['choices'][0]['message']['content'] ?? '';
+        $data = json_decode($content, true);
+        if (json_last_error() !== JSON_ERROR_NONE || !is_array($data)) {
+            throw new \RuntimeException('OpenAI no devolvió datos en formato JSON válido.');
+        }
+
+        return [
+            'date' => $data['date'] ?? null,
+            'supplier_name' => isset($data['supplier_name']) ? trim((string) $data['supplier_name']) : null,
+            'supplier_tax_id' => isset($data['supplier_tax_id'])
+                ? strtolower(preg_replace('/[^0-9kK]/', '', (string) $data['supplier_tax_id']))
+                : null,
+            'document_type' => isset($data['document_type']) ? trim((string) $data['document_type']) : null,
+            'document_type_code' => isset($data['document_type_code'])
+                ? preg_replace('/\D/', '', (string) $data['document_type_code'])
+                : null,
+            'document_number' => isset($data['document_number']) ? trim((string) $data['document_number']) : null,
+            'product_name' => isset($data['product_name']) ? trim((string) $data['product_name']) : null,
+            'description' => isset($data['description']) ? trim((string) $data['description']) : null,
+            'amount' => isset($data['amount']) && is_numeric($data['amount']) && (float) $data['amount'] > 0
+                ? (float) $data['amount']
+                : null,
+        ];
+    }
+
     /**
      * Enviar texto de factura a GPT-4o-mini para extracción estructurada.
      * Usa Guzzle directo contra la API REST de OpenAI.

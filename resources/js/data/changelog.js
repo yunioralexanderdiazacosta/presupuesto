@@ -7,6 +7,13 @@
 
 export const changelog = [
   {
+    fecha: '2026-12-16',
+    titulo: 'Rendiciones de Gastos — Lectura de comprobantes con IA',
+    items: [
+      'Al adjuntar una foto puedes leer el comprobante con IA para completar los datos del formulario; revisa y confirma la información antes de guardar.',
+    ]
+  },
+  {
     fecha: '2026-12-13',
     titulo: 'Análisis Comparativo de Cuarteles — Dosis por orden',
     items: [
