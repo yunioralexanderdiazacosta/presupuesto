@@ -60,19 +60,24 @@
                     @php $dayData = $emp['days'][$date]; @endphp
                     @if($dayData['lines']->isNotEmpty())
                         @foreach($dayData['lines'] as $line)
-                        <tr>
+                        @php $isAbs = (bool) $line->laborType?->is_absence; @endphp
+                        <tr @if($isAbs) style="background:#fff3cd;" @endif>
                             <td>{{ \Carbon\Carbon::parse($date)->format('d/m') }}</td>
                             <td class="text-center">
+                                @if($isAbs)
+                                    <span class="badge" style="background-color:#e6a700;color:#333;">Ausencia</span>
+                                @else
                                 <span class="badge {{ ($line->payment_type ?? 'trato') === 'dia' ? 'badge-dia' : 'badge-trato' }}">
                                     {{ ($line->payment_type ?? 'trato') === 'dia' ? 'DÃ­a' : 'Trato' }}
                                 </span>
+                                @endif
                             </td>
-                            <td>{{ $line->laborType?->name }}</td>
+                            <td>{{ $line->laborType?->name }}@if($isAbs) ({{ $line->laborType?->is_paid ? 'pagada' : 'sin goce' }})@endif</td>
                             <td>{{ $line->laborRate?->name ?? '-' }}</td>
                             <td class="text-right">{{ number_format($line->rate, 0, ',', '.') }}</td>
                             <td class="text-center">{{ $line->quantity }}</td>
                             <td class="text-right">{{ number_format($line->amount, 0, ',', '.') }}</td>
-                            <td class="text-center">{{ $line->workdays }}</td>
+                            <td class="text-center">{{ $isAbs ? '—' : $line->workdays }}</td>
                             <td class="text-right">{{ $line->bonus_amount ? number_format($line->bonus_amount, 0, ',', '.') : '' }}</td>
                             <td class="text-right">{{ $line->target_price_bonus ? number_format($line->target_price_bonus, 0, ',', '.') : '' }}</td>
                             <td class="text-right fw-bold">{{ number_format($line->amount + ($line->bonus_amount ?? 0) + ($line->target_price_bonus ?? 0), 0, ',', '.') }}</td>
@@ -88,6 +93,11 @@
                     <td class="text-right">{{ $emp['grand_total_target_bonus'] ? number_format($emp['grand_total_target_bonus'], 0, ',', '.') : '' }}</td>
                     <td class="text-right">{{ number_format($emp['grand_total_amount'] + $emp['grand_total_bonus'] + ($emp['grand_total_target_bonus'] ?? 0), 0, ',', '.') }}</td>
                 </tr>
+                @if($emp['absence_days'])
+                <tr>
+                    <td colspan="11" style="text-align:right;font-size:8px;color:#666;">Días de ausencia (no incluidos en JH): {{ $emp['absence_days'] }}</td>
+                </tr>
+                @endif
             </tbody>
         </table>
     </div>

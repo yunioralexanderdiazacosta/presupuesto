@@ -82,7 +82,8 @@ class PayrollDashboardController extends Controller
                 'dy.amount',
                 'dy.bonus_amount',
                 'dy.target_price_bonus',
-                'dy.workdays',
+                // Las ausencias no son jornadas trabajadas: su JH no se contabiliza
+                DB::raw('CASE WHEN lt.is_absence = 1 THEN 0 ELSE dy.workdays END as workdays'),
                 'dy.quantity',
                 'dy.rate',
                 'dy.labor_rate_id',

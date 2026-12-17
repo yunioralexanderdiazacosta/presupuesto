@@ -32,6 +32,7 @@ trait PayrollDataTrait
                          ->where('dy.team_id', '=', $teamId)
                          ->where('dy.season_id', '=', $seasonId);
                 })
+                ->leftJoin('labor_types as lt', 'dy.labor_type_id', '=', 'lt.id')
                 ->leftJoinSub($yieldSurfaceTotals, 'surf_dy', 'dycc.daily_yield_id', '=', 'surf_dy.daily_yield_id')
                 ->when($companyReasonId, fn ($q) => $q->whereIn('cc.company_reason_id', $companyReasonId))
                 ->when($fruitIds, fn ($q) => $q->whereIn('cc.fruit_id', $fruitIds))
@@ -43,7 +44,8 @@ trait PayrollDataTrait
                         END
                     ), 0) as total,
                     COALESCE(SUM(
-                        CASE WHEN cc.surface = 0 OR COALESCE(surf_dy.total_surface, 0) = 0
+                        CASE WHEN lt.is_absence = 1 THEN 0
+                            WHEN cc.surface = 0 OR COALESCE(surf_dy.total_surface, 0) = 0
                             THEN COALESCE(dy.workdays, 0)
                             ELSE (cc.surface / surf_dy.total_surface) * COALESCE(dy.workdays, 0)
                         END
@@ -60,7 +62,10 @@ trait PayrollDataTrait
 
             $yieldsTotal = (float) (clone $yieldsQuery)
                 ->sum(DB::raw('COALESCE(amount, 0) + COALESCE(bonus_amount, 0) + COALESCE(target_price_bonus, 0)'));
-            $workdays    = (float) (clone $yieldsQuery)->sum('workdays');
+            // Las ausencias no son jornadas trabajadas: su JH no se contabiliza
+            $workdays    = (float) (clone $yieldsQuery)
+                ->whereNotIn('labor_type_id', fn ($q) => $q->select('id')->from('labor_types')->where('is_absence', true))
+                ->sum('workdays');
         }
 
         // ── 2. BONOS MENSUALES ────────────────────────────────────────────

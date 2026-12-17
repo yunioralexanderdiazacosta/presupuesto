@@ -103,8 +103,10 @@ const filteredTotals = computed(() => {
         acc.bonus        += e.grand_total_bonus;
         acc.target_bonus += e.grand_total_target_bonus;
         acc.workdays     += e.grand_total_workdays;
+        acc.absence_days += e.absence_days || 0;
+        acc.absence_workdays += e.grand_total_absence_workdays || 0;
         return acc;
-    }, { amount: 0, bonus: 0, target_bonus: 0, workdays: 0 });
+    }, { amount: 0, bonus: 0, target_bonus: 0, workdays: 0, absence_days: 0, absence_workdays: 0 });
 });
 
 // Días cortos para header planilla
@@ -196,6 +198,8 @@ const laborReportRows = computed(() => {
                     full_name:           emp.full_name,
                     date,
                     payment_type:        line.payment_type,
+                    is_absence:          line.is_absence,
+                    is_paid:             line.is_paid,
                     labor_rate:          line.labor_rate,
                     rate:                line.rate,
                     quantity:            line.quantity,
@@ -216,12 +220,13 @@ const laborReportGrouped = computed(() => {
     for (const row of laborReportRows.value) {
         const key = row.labor_type;
         if (!map.has(key)) {
-            map.set(key, { name: key, level3: row.level3_name, rows: [], total_amount: 0, total_workdays: 0, total_bonus: 0, total_target_bonus: 0 });
+            map.set(key, { name: key, level3: row.level3_name, rows: [], total_amount: 0, total_workdays: 0, absence_days: 0, total_bonus: 0, total_target_bonus: 0 });
         }
         const g = map.get(key);
         g.rows.push(row);
         g.total_amount       += Number(row.amount || 0);
-        g.total_workdays     += Number(row.workdays || 0);
+        if (!row.is_absence) g.total_workdays += Number(row.workdays || 0);
+        else g.absence_days += 1;
         g.total_bonus        += Number(row.bonus_amount || 0);
         g.total_target_bonus += Number(row.target_price_bonus || 0);
     }
@@ -390,6 +395,7 @@ function exportPdf(mode) {
                             <th class="text-end bg-200" style="min-width:60px;">P.Obj $</th>
                             <th class="text-end bg-200" style="min-width:70px;">Total $</th>
                             <th class="text-center bg-200" style="min-width:40px;">JH</th>
+                            <th class="text-center bg-200" style="min-width:40px;" title="Días de ausencia">Aus.</th>
                         </tr>
                     </thead>
                     <tbody>
@@ -400,19 +406,20 @@ function exportPdf(mode) {
                             </td>
                             <td v-for="date in reportData.dates" :key="date"
                                 class="text-end"
-                                :class="{ 'bg-100': isWeekend(date), 'cursor-pointer': emp.days[date] }"
+                                :class="{ 'bg-100': isWeekend(date) && !emp.days[date]?.absence_only, 'bg-warning bg-opacity-25': emp.days[date]?.absence_only, 'cursor-pointer': emp.days[date] }"
                                 @mouseenter="showPopover($event, emp.days[date], emp.full_name)"
                                 @mouseleave="hidePopover"
                                 @click="goToYield(date, emp.days[date])"
                                 style="font-size:0.65rem;"
-                                :title="emp.days[date] ? 'Ir a tarjas del ' + date : ''">
-                                {{ emp.days[date] ? fmt((emp.days[date].amount || 0) + (emp.days[date].bonus || 0) + (emp.days[date].target_bonus || 0)) : '' }}
+                                :title="emp.days[date] ? (emp.days[date].has_absence ? 'Ausencia — ' : '') + 'Ir a tarjas del ' + date : ''">
+                                <span v-if="emp.days[date]?.has_absence" class="badge bg-warning text-dark me-1" style="font-size:0.55rem; padding:1px 3px;">A</span>{{ emp.days[date] ? fmt((emp.days[date].amount || 0) + (emp.days[date].bonus || 0) + (emp.days[date].target_bonus || 0)) : '' }}
                             </td>
                             <td class="text-end fw-bold" style="font-size:0.7rem;">{{ fmt(emp.grand_total_amount) }}</td>
                             <td class="text-end" style="font-size:0.7rem;">{{ emp.grand_total_bonus ? fmt(emp.grand_total_bonus) : '' }}</td>
                             <td class="text-end text-warning" style="font-size:0.7rem;">{{ emp.grand_total_target_bonus ? fmt(emp.grand_total_target_bonus) : '' }}</td>
                             <td class="text-end fw-bold text-primary" style="font-size:0.7rem;">{{ fmt(emp.grand_total_amount + (emp.grand_total_bonus || 0) + (emp.grand_total_target_bonus || 0)) }}</td>
                             <td class="text-center" style="font-size:0.7rem;">{{ emp.grand_total_workdays }}</td>
+                            <td class="text-center" style="font-size:0.7rem;">{{ emp.absence_days || '' }}</td>
                         </tr>
                     </tbody>
                     <tfoot class="bg-100">
@@ -429,9 +436,13 @@ function exportPdf(mode) {
                             <td class="text-end text-warning" style="font-size:0.75rem;">{{ fmt(filteredTotals.target_bonus) }}</td>
                             <td class="text-end text-primary" style="font-size:0.75rem;">{{ fmt(filteredTotals.amount + filteredTotals.bonus + filteredTotals.target_bonus) }}</td>
                             <td class="text-center" style="font-size:0.75rem;">{{ Math.round(filteredTotals.workdays * 100) / 100 }}</td>
+                            <td class="text-center" style="font-size:0.75rem;">{{ filteredTotals.absence_days || '' }}</td>
                         </tr>
                     </tfoot>
                 </table>
+            </div>
+            <div class="px-3 pb-2 small text-muted">
+                <span class="badge bg-warning text-dark me-1" style="font-size:0.6rem;">A</span>Ausencia (vacaciones, licencia, permiso, etc.). No se cuenta como jornada trabajada (JH); se informa aparte en "Aus." (días de ausencia).
             </div>
         </div>
 
@@ -488,6 +499,12 @@ function exportPdf(mode) {
                                     <strong>{{ emp.days_worked }}</strong>
                                 </div>
                             </div>
+                            <div class="col" v-if="emp.absence_days">
+                                <div class="card bg-soft-warning text-center p-2">
+                                    <small class="text-muted">Días de Ausencia</small>
+                                    <strong>{{ emp.absence_days }}</strong>
+                                </div>
+                            </div>
                         </div>
 
                         <!-- Tabla detalle día a día -->
@@ -511,19 +528,23 @@ function exportPdf(mode) {
                                 <tbody>
                                     <template v-for="date in reportData.dates" :key="date">
                                         <template v-if="emp.days[date]?.lines?.length > 0">
-                                            <tr v-for="(line, idx) in emp.days[date].lines" :key="date + '-' + idx">
+                                            <tr v-for="(line, idx) in emp.days[date].lines" :key="date + '-' + idx" :class="{ 'bg-warning bg-opacity-10': line.is_absence }">
                                                 <td>{{ new Date(date + 'T12:00:00').toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit' }) }}</td>
                                                 <td class="text-center">
-                                                    <span class="badge" :class="line.payment_type === 'dia' ? 'bg-info' : 'bg-primary'" style="font-size:0.6rem;">
+                                                    <span v-if="line.is_absence" class="badge bg-warning text-dark" style="font-size:0.6rem;">Ausencia</span>
+                                                    <span v-else class="badge" :class="line.payment_type === 'dia' ? 'bg-info' : 'bg-primary'" style="font-size:0.6rem;">
                                                         {{ line.payment_type === 'dia' ? 'Día' : 'Trato' }}
                                                     </span>
                                                 </td>
-                                                <td>{{ line.labor_type }}</td>
+                                                <td>
+                                                    {{ line.labor_type }}
+                                                    <small v-if="line.is_absence" class="text-muted">({{ line.is_paid ? 'pagada' : 'sin goce' }})</small>
+                                                </td>
                                                 <td>{{ line.labor_rate || '-' }}</td>
                                                 <td class="text-end">{{ fmt(line.rate) }}</td>
                                                 <td class="text-center">{{ line.quantity }}</td>
                                                 <td class="text-end fw-semi-bold">{{ fmt(line.amount) }}</td>
-                                                <td class="text-center">{{ line.workdays }}</td>
+                                                <td class="text-center">{{ line.is_absence ? '—' : line.workdays }}</td>
                                                 <td class="text-end">{{ line.bonus_amount ? fmt(line.bonus_amount) : '' }}</td>
                                                 <td class="text-end text-warning">{{ line.target_price_bonus ? fmt(line.target_price_bonus) : '' }}</td>
                                                 <td>{{ line.cost_center }}</td>
@@ -568,6 +589,7 @@ function exportPdf(mode) {
                                 <th>Colaborador</th>
                                 <th>RUT</th>
                                 <th class="text-center">Días Trabajados</th>
+                                <th class="text-center">Días Ausencia</th>
                                 <th class="text-center">Jornada</th>
                                 <th class="text-end">Total Monto</th>
                                 <th class="text-end">Total Bonos</th>
@@ -584,6 +606,7 @@ function exportPdf(mode) {
                                 </td>
                                 <td>{{ emp.rut }}</td>
                                 <td class="text-center">{{ emp.days_worked }}</td>
+                                <td class="text-center">{{ emp.absence_days || '-' }}</td>
                                 <td class="text-center">{{ emp.grand_total_workdays }} JH</td>
                                 <td class="text-end">{{ fmt(emp.grand_total_amount) }}</td>
                                 <td class="text-end">{{ emp.grand_total_bonus ? fmt(emp.grand_total_bonus) : '-' }}</td>
@@ -599,6 +622,7 @@ function exportPdf(mode) {
                         <tfoot class="bg-100">
                             <tr class="fw-bold">
                                 <td colspan="3">TOTAL</td>
+                                <td class="text-center">{{ filteredTotals.absence_days || '-' }}</td>
                                 <td class="text-center">{{ Math.round(filteredTotals.workdays * 100) / 100 }} JH</td>
                                 <td class="text-end">{{ fmt(filteredTotals.amount) }}</td>
                                 <td class="text-end">{{ fmt(filteredTotals.bonus) }}</td>
@@ -638,23 +662,25 @@ function exportPdf(mode) {
                                 <td colspan="11" class="fw-bold py-1" style="font-size:0.72rem;">
                                     <i class="fas fa-layer-group me-1"></i>{{ group.name }}
                                     <span class="text-muted ms-2" style="font-weight:400;">{{ group.level3 }}</span>
+                                    <span v-if="group.absence_days" class="badge bg-warning text-dark ms-2" style="font-size:0.6rem;">Ausencia · no suma JH</span>
                                 </td>
                             </tr>
                             <!-- Filas de esa labor -->
-                            <tr v-for="(row, idx) in group.rows" :key="group.name + idx">
+                            <tr v-for="(row, idx) in group.rows" :key="group.name + idx" :class="{ 'bg-warning bg-opacity-10': row.is_absence }">
                                 <td>{{ row.labor_type }}</td>
                                 <td>{{ row.level3_name }}</td>
                                 <td style="white-space:nowrap;">{{ row.full_name }}</td>
                                 <td style="white-space:nowrap;">{{ new Date(row.date + 'T12:00:00').toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit' }) }}</td>
                                 <td class="text-center">
-                                    <span class="badge" :class="row.payment_type === 'dia' ? 'bg-info' : 'bg-primary'" style="font-size:0.58rem;">
+                                    <span v-if="row.is_absence" class="badge bg-warning text-dark" style="font-size:0.58rem;" :title="row.is_paid ? 'Ausencia pagada' : 'Ausencia sin goce'">Ausencia</span>
+                                    <span v-else class="badge" :class="row.payment_type === 'dia' ? 'bg-info' : 'bg-primary'" style="font-size:0.58rem;">
                                         {{ row.payment_type === 'dia' ? 'Día' : 'Trato' }}
                                     </span>
                                 </td>
                                 <td class="text-end">${{ fmt(row.rate) }}</td>
                                 <td class="text-center">{{ row.quantity }}</td>
                                 <td class="text-end fw-semi-bold">${{ fmt(row.amount) }}</td>
-                                <td class="text-center">{{ row.workdays }}</td>
+                                <td class="text-center">{{ row.is_absence ? '—' : row.workdays }}</td>
                                 <td class="text-end">{{ row.bonus_amount ? '$' + fmt(row.bonus_amount) : '' }}</td>
                                 <td class="text-end text-warning">{{ row.target_price_bonus ? '$' + fmt(row.target_price_bonus) : '' }}</td>
                             </tr>
@@ -696,7 +722,11 @@ function exportPdf(mode) {
                 <div v-for="(line, i) in popover.day.lines" :key="i" class="popover-line">
                     <div class="d-flex justify-content-between align-items-center">
                         <span>
-                            <span class="badge me-1" :class="line.payment_type === 'dia' ? 'bg-info' : 'bg-primary'"
+                            <span v-if="line.is_absence" class="badge bg-warning text-dark me-1"
+                                style="font-size:0.55rem; padding:1px 4px;">
+                                Ausencia{{ line.is_paid ? '' : ' (sin goce)' }}
+                            </span>
+                            <span v-else class="badge me-1" :class="line.payment_type === 'dia' ? 'bg-info' : 'bg-primary'"
                                 style="font-size:0.55rem; padding:1px 4px;">
                                 {{ line.payment_type === 'dia' ? 'Día' : 'Trato' }}
                             </span>

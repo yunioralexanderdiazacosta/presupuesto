@@ -63,20 +63,27 @@ class ExportMonthlyPdfController extends Controller
             $grandTotalBonus = 0;
             $grandTotalTargetBonus = 0;
             $grandTotalWorkdays = 0;
+            $grandTotalAbsenceWorkdays = 0;
+            $absenceDays = 0;
 
             foreach ($dates as $date) {
                 $dayYields = $yieldsByDate->get($date, collect());
+                // Las ausencias no cuentan como jornada trabajada (JH)
+                $absenceYields = $dayYields->filter(fn($y) => (bool) $y->laborType?->is_absence);
                 $days[$date] = [
                     'amount'      => $dayYields->sum('amount'),
                     'bonus'       => $dayYields->sum('bonus_amount'),
                     'target_bonus'=> $dayYields->sum('target_price_bonus'),
-                    'workdays'    => round((float) $dayYields->sum('workdays'), 2),
+                    'workdays'    => round((float) $dayYields->reject(fn($y) => (bool) $y->laborType?->is_absence)->sum('workdays'), 2),
+                    'has_absence' => $absenceYields->isNotEmpty(),
                     'lines'       => $dayYields,
                 ];
                 $grandTotalAmount       += $days[$date]['amount'];
                 $grandTotalBonus        += $days[$date]['bonus'];
                 $grandTotalTargetBonus  += $days[$date]['target_bonus'];
                 $grandTotalWorkdays     += $days[$date]['workdays'];
+                $grandTotalAbsenceWorkdays += $absenceYields->sum('workdays');
+                if ($absenceYields->isNotEmpty()) $absenceDays++;
             }
 
             return [
@@ -90,8 +97,10 @@ class ExportMonthlyPdfController extends Controller
                 'grand_total_bonus'        => $grandTotalBonus,
                 'grand_total_target_bonus' => $grandTotalTargetBonus,
                 'grand_total_workdays'     => round((float) $grandTotalWorkdays, 2),
+                'grand_total_absence_workdays' => round((float) $grandTotalAbsenceWorkdays, 2),
+                'absence_days'             => $absenceDays,
             ];
-        })->filter(fn($e) => $e['grand_total_amount'] > 0 || $e['grand_total_bonus'] > 0 || $e['grand_total_target_bonus'] > 0)
+        })->filter(fn($e) => $e['grand_total_amount'] > 0 || $e['grand_total_bonus'] > 0 || $e['grand_total_target_bonus'] > 0 || $e['absence_days'] > 0)
           ->sortBy('full_name')
           ->values();
 

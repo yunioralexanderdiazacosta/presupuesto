@@ -243,7 +243,9 @@ class ConsolidatedOutflowsExport implements FromCollection, WithHeadings, WithMa
             ->select(
                 'dy.id',
                 DB::raw('MONTH(dy.date) as month_id'),
-                'dy.amount', 'dy.bonus_amount', 'dy.target_price_bonus', 'dy.workdays',
+                // Las ausencias no son jornadas trabajadas: su JH no se contabiliza
+                'dy.amount', 'dy.bonus_amount', 'dy.target_price_bonus',
+                DB::raw('CASE WHEN lt.is_absence = 1 THEN 0 ELSE dy.workdays END as workdays'),
                 'l3.id as level3_id', 'l3.name as level3_name',
                 'l2.id as level2_id', 'l2.name as level2_name',
                 'l1.name as level1_name'

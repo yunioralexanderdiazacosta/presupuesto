@@ -7,6 +7,32 @@
 
 export const changelog = [
   {
+    fecha: '2026-12-17',
+    titulo: 'Remuneraciones — Resumen Liquidación: Cargo y Labor',
+    items: [
+      'En el Resumen Liquidación se agregaron las columnas "Cargo" y "Labor" del contrato, después de "Tipo", también incluidas en la exportación a Excel.',
+    ]
+  },
+  {
+    fecha: '2026-12-17',
+    titulo: 'Remuneraciones — Ausencias en jornadas',
+    items: [
+      'En Resumen Liquidación y Resumen de Sueldos la columna "JH Trabajadas" ahora cuenta solo jornadas trabajadas; las ausencias (vacaciones, licencias, permisos) se muestran en una columna aparte.',
+      'El "Promedio JH" del Resumen de Sueldos se calcula solo con jornadas trabajadas.',
+      'En la liquidación individual, la liquidación masiva y el PDF de sueldos, las ausencias se identifican con la etiqueta "Ausencia" (pagada o sin goce) y no suman a días trabajados ni a jornadas.',
+      'Los dashboards de remuneraciones y egresos ya no incluyen las ausencias en el total de jornadas.',
+    ]
+  },
+  {
+    fecha: '2026-12-17',
+    titulo: 'Gestión Diaria — Ausencias en los reportes',
+    items: [
+      'En los reportes Planilla, Detalle y Por labor (y sus exportaciones a Excel y PDF) las ausencias ahora se identifican claramente con la etiqueta "Ausencia" y un resaltado de color.',
+      'Las ausencias (vacaciones, licencias, permisos) ya no se cuentan como días trabajados ni como jornadas (JH).',
+      'Se agregó el conteo de días de ausencia por colaborador, separado de las jornadas trabajadas.',
+    ]
+  },
+  {
     fecha: '2026-12-16',
     titulo: 'Facturas — Lectura de fotos con IA',
     items: [

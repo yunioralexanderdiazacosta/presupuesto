@@ -22,15 +22,25 @@
                             <th class="text-nowrap">Nombre</th>
                             <th class="text-nowrap">F. Contrato</th>
                             <th class="text-nowrap">Tipo</th>
+                            <th class="text-nowrap">Cargo</th>
+                            <th class="text-nowrap" :style="laborColStyle">
+                                Labor
+                                <button type="button" class="btn btn-sm btn-falcon-default py-0 px-1 ms-1" style="font-size:0.65rem; line-height:1.2;"
+                                    :title="laborExpanded ? 'Reducir columna' : 'Ensanchar columna'"
+                                    @click="laborExpanded = !laborExpanded">
+                                    <i class="fas" :class="laborExpanded ? 'fa-compress-alt' : 'fa-expand-alt'"></i>
+                                </button>
+                            </th>
                             <th class="text-nowrap">AFP</th>
                             <th class="text-nowrap">Salud</th>
                             <th class="text-end text-nowrap">Sueldo Base</th>
                             <th class="text-end text-nowrap">S.B. Prop.</th>
                             <th class="text-end text-nowrap">Total Haberes</th>
                             <th class="text-end text-nowrap">Bono Ajuste</th>
-                            <th class="text-end text-nowrap">Jornadas</th>
+                            <th class="text-end text-nowrap">JH Trabajadas</th>
                             <th class="text-end text-nowrap">JH Vacaciones</th>
                             <th class="text-end text-nowrap">Licencias</th>
+                            <th class="text-end text-nowrap">Total Ausencias</th>
                             <th class="text-end text-nowrap">Cargas Fam.</th>
                             <th class="text-end text-nowrap">Anticipos</th>
                             <th class="text-end text-nowrap">Otros Desc.</th>
@@ -52,6 +62,8 @@
                                     {{ contractTypeLabel(row.contract_type) }}
                                 </span>
                             </td>
+                            <td class="text-nowrap">{{ row.position || '—' }}</td>
+                            <td :style="laborColStyle" :class="laborExpanded ? 'text-nowrap' : 'text-truncate'" :title="row.labor">{{ row.labor || '—' }}</td>
                             <td class="text-nowrap">{{ row.afp }}</td>
                             <td class="text-nowrap">{{ row.health_plan }}</td>
                             <td class="text-end">{{ row.base_salary > 0 ? '$ ' + fmt(row.base_salary) : '—' }}</td>
@@ -61,6 +73,7 @@
                             <td class="text-end fw-semibold">{{ row.total_jornadas > 0 ? row.total_jornadas : '—' }}</td>
                             <td class="text-end">{{ row.jh_vacaciones > 0 ? row.jh_vacaciones : '—' }}</td>
                             <td class="text-end">{{ row.licencias > 0 ? row.licencias : '—' }}</td>
+                            <td class="text-end">{{ row.jh_ausencias > 0 ? row.jh_ausencias : '—' }}</td>
                             <td class="text-end">{{ row.cargas_familiares > 0 ? '$ ' + fmt(row.cargas_familiares) : '—' }}</td>
                             <td class="text-end text-warning-emphasis">
                                 {{ row.anticipos > 0 ? '- $ ' + fmt(row.anticipos) : '—' }}
@@ -83,7 +96,7 @@
                     </tbody>
                     <tfoot>
                         <tr>
-                            <td colspan="7">TOTALES</td>
+                            <td colspan="9">TOTALES</td>
                             <td class="text-end">$ {{ fmt(totals.base_salary) }}</td>
                             <td class="text-end">$ {{ fmt(totals.sueldo_base_prop) }}</td>
                             <td class="text-end">$ {{ fmt(totals.total_haberes) }}</td>
@@ -91,6 +104,7 @@
                             <td class="text-end">{{ fmt(totals.total_jornadas) }}</td>
                             <td class="text-end">{{ fmt(totals.jh_vacaciones) }}</td>
                             <td class="text-end">{{ fmt(totals.licencias) }}</td>
+                            <td class="text-end">{{ fmt(totals.jh_ausencias) }}</td>
                             <td class="text-end">$ {{ fmt(totals.cargas_familiares) }}</td>
                             <td class="text-end">- $ {{ fmt(totals.anticipos) }}</td>
                             <td class="text-end">- $ {{ fmt(totals.otros_descuentos) }}</td>
@@ -105,8 +119,14 @@
 </template>
 
 <script setup>
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
 import ExportExcelButton from '@/Components/ExportExcelButton.vue';
+
+// Columna Labor: angosta por defecto, se ensancha con el botón del encabezado
+const laborExpanded = ref(false);
+const laborColStyle = computed(() => laborExpanded.value
+    ? { minWidth: '220px' }
+    : { width: '90px', minWidth: '90px', maxWidth: '90px' });
 
 const props = defineProps({
     rows: { type: Array, default: () => [] },
@@ -150,6 +170,7 @@ const totals = computed(() => ({
     total_jornadas:    props.rows.reduce((s, r) => s + (r.total_jornadas || 0), 0),
     jh_vacaciones:     props.rows.reduce((s, r) => s + (r.jh_vacaciones || 0), 0),
     licencias:         props.rows.reduce((s, r) => s + (r.licencias || 0), 0),
+    jh_ausencias:      props.rows.reduce((s, r) => s + (r.jh_ausencias || 0), 0),
     cargas_familiares: props.rows.reduce((s, r) => s + (r.cargas_familiares || 0), 0),
     anticipos:         props.rows.reduce((s, r) => s + (r.anticipos || 0), 0),
     otros_descuentos:  props.rows.reduce((s, r) => s + (r.otros_descuentos || 0), 0),
@@ -162,15 +183,18 @@ const excelHeaders = [
     { label: 'Nombre',         key: 'full_name' },
     { label: 'F. Contrato',    key: 'contract_date' },
     { label: 'Tipo',           key: 'contract_type' },
+    { label: 'Cargo',          key: 'position' },
+    { label: 'Labor',          key: 'labor' },
     { label: 'AFP',            key: 'afp' },
     { label: 'Salud',          key: 'health_plan' },
     { label: 'Sueldo Base',    key: 'base_salary',        type: 'number' },
     { label: 'S.B. Prop.',     key: 'sueldo_base_prop',   type: 'number' },
     { label: 'Total Haberes',  key: 'total_haberes',       type: 'number' },
     { label: 'Bono Ajuste',    key: 'bono_ajuste',         type: 'number' },
-    { label: 'Jornadas',       key: 'total_jornadas',      type: 'number' },
+    { label: 'JH Trabajadas',  key: 'total_jornadas',      type: 'number' },
     { label: 'JH Vacaciones',  key: 'jh_vacaciones',      type: 'number' },
     { label: 'Licencias',      key: 'licencias',          type: 'number' },
+    { label: 'Total Ausencias', key: 'jh_ausencias',      type: 'number' },
     { label: 'Cargas Fam.',    key: 'cargas_familiares',  type: 'number' },
     { label: 'Anticipos',      key: 'anticipos',          type: 'number' },
     { label: 'Otros Desc.',    key: 'otros_descuentos',   type: 'number' },
@@ -185,6 +209,8 @@ const excelData = computed(() => props.rows.map(r => ({
     full_name:         r.full_name,
     contract_date:     r.contract_date ?? '',
     contract_type:     r.contract_type ?? '',
+    position:          r.position ?? '',
+    labor:             r.labor ?? '',
     afp:               r.afp,
     health_plan:       r.health_plan,
     base_salary:       r.base_salary || 0,
@@ -194,6 +220,7 @@ const excelData = computed(() => props.rows.map(r => ({
     total_jornadas:    r.total_jornadas || 0,
     jh_vacaciones:     r.jh_vacaciones || 0,
     licencias:         r.licencias || 0,
+    jh_ausencias:      r.jh_ausencias || 0,
     cargas_familiares: r.cargas_familiares || 0,
     anticipos:         r.anticipos || 0,
     otros_descuentos:  r.otros_descuentos || 0,

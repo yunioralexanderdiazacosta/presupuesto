@@ -39,6 +39,7 @@
                 <th>Bono $</th>
                 <th>P.Obj $</th>
                 <th>JH</th>
+                <th>Aus.</th>
             </tr>
         </thead>
         <tbody>
@@ -48,12 +49,14 @@
                     <span style="background:#dbeafe;color:#1e40af;padding:1px 4px;border-radius:3px;font-size:7px;margin-right:3px;">#{{ $emp['contract_id'] }}</span>{{ $emp['full_name'] }}
                 </td>
                 @foreach($dates as $date)
-                    <td>{{ $emp['days'][$date]['amount'] ? number_format($emp['days'][$date]['amount'], 0, ',', '.') : '' }}</td>
+                    @php $d = $emp['days'][$date]; @endphp
+                    <td @if($d['has_absence']) style="background:#fff3cd;" @endif>{{ $d['has_absence'] ? 'A ' : '' }}{{ $d['amount'] ? number_format($d['amount'], 0, ',', '.') : '' }}</td>
                 @endforeach
                 <td class="fw-bold text-right">{{ number_format($emp['grand_total_amount'], 0, ',', '.') }}</td>
                 <td class="text-right">{{ number_format($emp['grand_total_bonus'], 0, ',', '.') }}</td>
                 <td class="text-right">{{ $emp['grand_total_target_bonus'] ? number_format($emp['grand_total_target_bonus'], 0, ',', '.') : '' }}</td>
                 <td>{{ $emp['grand_total_workdays'] }}</td>
+                <td>{{ $emp['absence_days'] ?: '' }}</td>
             </tr>
             @endforeach
             <tr class="total-row">
@@ -66,11 +69,13 @@
                 <td class="text-right">{{ number_format(collect($employees)->sum('grand_total_bonus'), 0, ',', '.') }}</td>
                 <td class="text-right">{{ number_format(collect($employees)->sum('grand_total_target_bonus'), 0, ',', '.') }}</td>
                 <td>{{ collect($employees)->sum('grand_total_workdays') }}</td>
+                <td>{{ collect($employees)->sum('absence_days') ?: '' }}</td>
             </tr>
         </tbody>
     </table>
 
     <div class="footer">
+        A = Ausencia (vacaciones, licencia, permiso). No se cuenta como jornada trabajada (JH); los días de ausencia se informan en "Aus.".<br>
         Generado el {{ now()->format('d/m/Y H:i') }}
     </div>
 </body>

@@ -112,6 +112,7 @@
                         <strong style="font-size: 0.85rem;">Tarjas Diarias</strong>
                         <span class="badge bg-secondary ms-1">{{ daysWorked }} días trabajados</span>
                         <span class="badge bg-secondary">{{ totals.workdays }} jornadas</span>
+                        <span v-if="totals.absence_days" class="badge bg-warning text-dark">{{ totals.absence_days }} días de ausencia</span>
                     </div>
                     <div class="card-body p-0">
                         <div v-if="daysWithData.length === 0" class="text-muted text-center py-4">
@@ -137,13 +138,18 @@
                                 <tbody>
                                     <template v-for="date in dates" :key="date">
                                         <template v-if="days[date] && days[date].lines.length > 0">
-                                            <tr v-for="(line, li) in days[date].lines" :key="`${date}-${li}`">
+                                            <tr v-for="(line, li) in days[date].lines" :key="`${date}-${li}`" :class="{ 'bg-warning bg-opacity-10': line.is_absence }">
                                                 <td class="text-nowrap">
                                                     <span v-if="li === 0" class="fw-semibold text-primary">
                                                         {{ formatDate(date) }}
                                                     </span>
                                                 </td>
-                                                <td>{{ line.labor_type || '—' }}</td>
+                                                <td>
+                                                    {{ line.labor_type || '—' }}
+                                                    <span v-if="line.is_absence" class="badge bg-warning text-dark ms-1" style="font-size: 0.65rem;">
+                                                        Ausencia{{ line.is_paid ? ' pagada' : ' sin goce' }}
+                                                    </span>
+                                                </td>
                                                 <td>
                                                     {{ line.labor_rate || '—' }}
                                                     <span v-if="line.payment_type === 'dia'" class="text-muted" style="font-size: 0.7rem;"> (día)</span>
@@ -153,7 +159,7 @@
                                                     {{ line.payment_type === 'trato' ? line.quantity : '—' }}
                                                 </td>
                                                 <td class="text-end">
-                                                    {{ line.payment_type === 'dia' ? line.workdays : '—' }}
+                                                    {{ line.is_absence ? 'Aus.' : (line.payment_type === 'dia' ? line.workdays : '—') }}
                                                 </td>
                                                 <td class="text-end fw-semibold">
                                                     <span v-if="line.payment_type === 'trato'">$ {{ fmt(line.amount) }}</span>

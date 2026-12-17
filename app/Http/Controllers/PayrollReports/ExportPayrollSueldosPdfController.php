@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Contract;
 use App\Models\DailyYield;
 use App\Models\Employee;
+use App\Models\LaborType;
 use App\Models\MonthlyBonus;
 use App\Models\MonthlyDiscount;
 use App\Models\OvertimeHour;
@@ -42,7 +43,10 @@ class ExportPayrollSueldosPdfController extends Controller
             ->where('season_id', $seasonId)
             ->whereBetween('date', [$startDate->format('Y-m-d'), $endDate->format('Y-m-d')])
             ->whereIn('employee_id', $employeeIds)
-            ->get(['employee_id', 'payment_type', 'amount', 'bonus_amount', 'target_price_bonus', 'workdays']);
+            ->get(['employee_id', 'payment_type', 'amount', 'bonus_amount', 'target_price_bonus', 'workdays', 'labor_type_id']);
+
+        $absenceTypeIds = LaborType::where('team_id', $user->team_id)
+            ->where('is_absence', true)->pluck('id');
 
         $yieldsByEmployee = $yields->groupBy('employee_id');
 
@@ -73,7 +77,7 @@ class ExportPayrollSueldosPdfController extends Controller
 
         $rows = $employees->map(function ($emp) use (
             $yieldsByEmployee, $contractsByEmployee, $bonusesByContract,
-            $discountsByContract, $overtimesByContract
+            $discountsByContract, $overtimesByContract, $absenceTypeIds
         ) {
             $empYields = $yieldsByEmployee->get($emp->id, collect());
             $empContractIds = $contractsByEmployee->get($emp->id, collect())->pluck('id');
@@ -82,7 +86,12 @@ class ExportPayrollSueldosPdfController extends Controller
             $totalMontoDia      = $empYields->where('payment_type', 'dia')->sum('amount');
             $totalBonusDiario   = $empYields->sum('bonus_amount');
             $totalBonusObjetivo = $empYields->sum('target_price_bonus');
-            $totalWorkdays      = round((float) $empYields->sum('workdays'), 2);
+            $totalWorkdays      = round((float) $empYields
+                ->filter(fn($y) => !$absenceTypeIds->contains($y->labor_type_id))
+                ->sum('workdays'), 2);
+            $absenceWorkdays    = round((float) $empYields
+                ->filter(fn($y) => $absenceTypeIds->contains($y->labor_type_id))
+                ->sum('workdays'), 2);
             $totalBonusMensual  = 0;
             $totalDescuentos    = 0;
             $totalHorasExtra    = 0;
@@ -120,6 +129,7 @@ class ExportPayrollSueldosPdfController extends Controller
                 'descuentos'     => $totalDescuentos,
                 'total_neto'     => $totalNeto,
                 'workdays'       => $totalWorkdays,
+                'absence_workdays' => $absenceWorkdays,
                 'promedio_jh'    => $totalWorkdays > 0 ? round($totalNeto / $totalWorkdays) : 0,
             ];
         })->filter()->values();
@@ -137,6 +147,7 @@ class ExportPayrollSueldosPdfController extends Controller
             'descuentos'    => $rows->sum('descuentos'),
             'total_neto'    => $rows->sum('total_neto'),
             'workdays'      => $rows->sum('workdays'),
+            'absence_workdays' => $rows->sum('absence_workdays'),
         ];
 
         $pdf = Pdf::loadView('payroll-reports.sueldos', [

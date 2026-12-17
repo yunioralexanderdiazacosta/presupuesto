@@ -62,21 +62,33 @@ class MonthlyReportController extends Controller
             $grandTotalBonus = 0;
             $grandTotalTargetBonus = 0;
             $grandTotalWorkdays = 0;
+            $grandTotalAbsenceWorkdays = 0;
             $daysWorked = 0;
+            $absenceDays = 0;
 
             foreach ($dates as $date) {
                 $dayYields = $yieldsByDate->get($date, collect());
                 $dayAmount = $dayYields->sum('amount');
                 $dayBonus = $dayYields->sum('bonus_amount');
                 $dayTargetBonus = $dayYields->sum('target_price_bonus');
-                $dayWorkdays = $dayYields->sum('workdays');
+
+                // Las ausencias (vacaciones, licencias, permisos) no cuentan como jornada trabajada
+                $absenceYields = $dayYields->filter(fn($y) => (bool) $y->laborType?->is_absence);
+                $workedYields = $dayYields->reject(fn($y) => (bool) $y->laborType?->is_absence);
+                $dayWorkdays = $workedYields->sum('workdays');
+                $dayAbsenceWorkdays = $absenceYields->sum('workdays');
 
                 $days[$date] = [
                     'amount' => $dayAmount,
                     'bonus' => $dayBonus,
                     'target_bonus' => $dayTargetBonus,
                     'workdays' => round((float) $dayWorkdays, 2),
+                    'absence_workdays' => round((float) $dayAbsenceWorkdays, 2),
+                    'has_absence' => $absenceYields->isNotEmpty(),
+                    'absence_only' => $absenceYields->isNotEmpty() && $workedYields->isEmpty(),
                     'lines' => $dayYields->map(fn($y) => [
+                        'is_absence' => (bool) $y->laborType?->is_absence,
+                        'is_paid' => (bool) $y->laborType?->is_paid,
                         'payment_type' => $y->payment_type ?? 'trato',
                         'labor_type' => $y->laborType?->name,
                         'labor_type_id' => $y->labor_type_id,
@@ -97,7 +109,9 @@ class MonthlyReportController extends Controller
                 $grandTotalBonus += $dayBonus;
                 $grandTotalTargetBonus += $dayTargetBonus;
                 $grandTotalWorkdays += $dayWorkdays;
-                if ($dayYields->isNotEmpty()) $daysWorked++;
+                $grandTotalAbsenceWorkdays += $dayAbsenceWorkdays;
+                if ($workedYields->isNotEmpty()) $daysWorked++;
+                if ($absenceYields->isNotEmpty()) $absenceDays++;
             }
 
             return [
@@ -114,9 +128,11 @@ class MonthlyReportController extends Controller
                 'grand_total_bonus'        => $grandTotalBonus,
                 'grand_total_target_bonus' => $grandTotalTargetBonus,
                 'grand_total_workdays'     => round((float) $grandTotalWorkdays, 2),
+                'grand_total_absence_workdays' => round((float) $grandTotalAbsenceWorkdays, 2),
                 'days_worked'              => $daysWorked,
+                'absence_days'             => $absenceDays,
             ];
-        })->filter(fn($e) => $e['grand_total_amount'] > 0 || $e['grand_total_bonus'] > 0 || $e['grand_total_target_bonus'] > 0 || $e['grand_total_workdays'] > 0)
+        })->filter(fn($e) => $e['grand_total_amount'] > 0 || $e['grand_total_bonus'] > 0 || $e['grand_total_target_bonus'] > 0 || $e['grand_total_workdays'] > 0 || $e['absence_days'] > 0)
           ->sortBy('full_name')
           ->values();
 
@@ -130,6 +146,8 @@ class MonthlyReportController extends Controller
                 'bonus' => $employeesData->sum('grand_total_bonus'),
                 'target_bonus' => $employeesData->sum('grand_total_target_bonus'),
                 'workdays' => round($employeesData->sum('grand_total_workdays'), 2),
+                'absence_workdays' => round($employeesData->sum('grand_total_absence_workdays'), 2),
+                'absence_days' => $employeesData->sum('absence_days'),
             ],
         ]);
     }

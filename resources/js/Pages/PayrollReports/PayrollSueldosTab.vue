@@ -35,7 +35,8 @@
                             <th class="text-end fw-bold">Total Haberes</th>
                             <th class="text-end text-warning-emphasis">Total Descuentos</th>
                             <th class="text-end fw-bold">Total a Pago</th>
-                            <th class="text-end">Jornadas</th>
+                            <th class="text-end">JH Trabajadas</th>
+                            <th class="text-end">Ausencias</th>
                             <th class="text-end">Promedio JH</th>
                         </tr>
                     </thead>
@@ -57,6 +58,7 @@
                             </td>
                             <td class="text-end fw-bold">$ {{ fmt(emp.total_neto) }}</td>
                             <td class="text-end">{{ emp.total_workdays > 0 ? emp.total_workdays : '—' }}</td>
+                            <td class="text-end">{{ emp.jh_ausencias > 0 ? emp.jh_ausencias : '—' }}</td>
                             <td class="text-end">
                                 {{ emp.total_workdays > 0 ? '$ ' + fmt(Math.round(emp.total_neto / emp.total_workdays)) : '—' }}
                             </td>
@@ -73,6 +75,7 @@
                             <td class="text-end">- $ {{ fmt(totals.descuentos) }}</td>
                             <td class="text-end">$ {{ fmt(totals.neto) }}</td>
                             <td class="text-end">{{ fmt(totals.workdays) }}</td>
+                            <td class="text-end">{{ fmt(totals.ausencias) }}</td>
                             <td></td>
                         </tr>
                     </tfoot>
@@ -111,6 +114,7 @@ const totals = computed(() => {
         descuentos:    list.reduce((s, e) => s + (e.total_descuentos || 0), 0),
         neto:          list.reduce((s, e) => s + (e.total_neto || 0), 0),
         workdays:      list.reduce((s, e) => s + (e.total_workdays || 0), 0),
+        ausencias:     list.reduce((s, e) => s + (e.jh_ausencias || 0), 0),
     };
 });
 
@@ -125,7 +129,8 @@ const excelHeaders = [
     { label: 'Total Haberes', key: 'total_haberes', type: 'number' },
     { label: 'Total Descuentos', key: 'total_descuentos', type: 'number' },
     { label: 'Total a Pago', key: 'total_neto', type: 'number' },
-    { label: 'Jornadas', key: 'total_workdays', type: 'number' },
+    { label: 'JH Trabajadas', key: 'total_workdays', type: 'number' },
+    { label: 'Ausencias', key: 'jh_ausencias', type: 'number' },
     { label: 'Promedio JH', key: 'promedio_jh', type: 'number' },
 ];
 
@@ -141,6 +146,7 @@ const excelData = computed(() => props.employees.map(emp => ({
     total_descuentos: emp.total_descuentos || 0,
     total_neto: emp.total_neto || 0,
     total_workdays: emp.total_workdays || 0,
+    jh_ausencias: emp.jh_ausencias || 0,
     promedio_jh: emp.total_workdays > 0 ? Math.round(emp.total_neto / emp.total_workdays) : 0,
 })));
 </script>

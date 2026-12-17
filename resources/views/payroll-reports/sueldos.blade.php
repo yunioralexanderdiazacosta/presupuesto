@@ -87,7 +87,8 @@
                     <th class="right">Total Haberes</th>
                     <th class="right">Descuentos</th>
                     <th class="right">Total a Pago</th>
-                    <th class="right">Jornadas</th>
+                    <th class="right">JH Trabajadas</th>
+                    <th class="right">Ausencias</th>
                     <th class="right">Prom. JH</th>
                 </tr>
             </thead>
@@ -111,6 +112,7 @@
                     <td class="right">{{ $row['descuentos'] > 0 ? '- $ ' . number_format($row['descuentos'], 0, ',', '.') : '—' }}</td>
                     <td class="right" style="font-weight:bold;">$ {{ number_format($row['total_neto'], 0, ',', '.') }}</td>
                     <td class="right">{{ $row['workdays'] > 0 ? $row['workdays'] : '—' }}</td>
+                    <td class="right">{{ $row['absence_workdays'] > 0 ? $row['absence_workdays'] : '—' }}</td>
                     <td class="right">{{ $row['promedio_jh'] > 0 ? '$ ' . number_format($row['promedio_jh'], 0, ',', '.') : '—' }}</td>
                 </tr>
                 @endforeach
@@ -126,6 +128,7 @@
                     <td class="right">- $ {{ number_format($totals['descuentos'], 0, ',', '.') }}</td>
                     <td class="right">$ {{ number_format($totals['total_neto'], 0, ',', '.') }}</td>
                     <td class="right">{{ number_format($totals['workdays'], 2, ',', '.') }}</td>
+                    <td class="right">{{ number_format($totals['absence_workdays'], 2, ',', '.') }}</td>
                     <td></td>
                 </tr>
             </tfoot>

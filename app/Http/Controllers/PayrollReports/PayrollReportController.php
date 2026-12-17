@@ -120,10 +120,14 @@ class PayrollReportController extends Controller
             $totalMontoDia      = (int) $contractYields->where('payment_type', 'dia')->sum('amount');
             $totalBonusDiario   = (int) $contractYields->sum('bonus_amount');
             $totalBonusObjetivo = (int) $contractYields->sum('target_price_bonus');
-            $totalWorkdays      = round((float) $contractYields->sum('workdays'), 2);
-
-            $jornadasEfectivas = round((float) $contractYields
+            $totalWorkdays      = round((float) $contractYields
                 ->filter(fn($y) => !$absenceTypeIds->contains($y->labor_type_id))
+                ->sum('workdays'), 2);
+
+            // Las ausencias no son jornadas trabajadas: se informan aparte
+            $jornadasEfectivas = $totalWorkdays;
+            $jhAusencias = round((float) $contractYields
+                ->filter(fn($y) => $absenceTypeIds->contains($y->labor_type_id))
                 ->sum('workdays'), 2);
             $jhVacaciones = round((float) $contractYields
                 ->filter(fn($y) => $vacacionesTypeIds->contains($y->labor_type_id))
@@ -175,6 +179,7 @@ class PayrollReportController extends Controller
                 'full_name'           => $contract->employee?->full_name ?? '—',
                 'rut'                 => $contract->employee?->rut ?? '—',
                 'position'            => $contract->position ?? '',
+                'labor'               => $contract->labor ?? '',
                 'company_reason_id'   => $contract->company_reason_id ?? null,
                 'company_reason_name' => $contract->companyReason?->name ?? '—',
                 'bank_name'           => $contract->bank?->name ?? '—',
@@ -203,6 +208,7 @@ class PayrollReportController extends Controller
                 'sueldo_base_prop'    => $sueldoBaseProp,
                 'total_jornadas'      => $totalWorkdays,
                 'jh_vacaciones'       => $jhVacaciones,
+                'jh_ausencias'        => $jhAusencias,
                 'licencias'           => $licencias,
                 'cargas_familiares'   => $cargasFamiliares,
                 'anticipos'           => $anticipos,

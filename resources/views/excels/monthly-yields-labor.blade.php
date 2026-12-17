@@ -20,16 +20,17 @@
                 @php $dayData = $emp['days'][$date]; @endphp
                 @if($dayData['lines']->isNotEmpty())
                     @foreach($dayData['lines'] as $line)
+                    @php $isAbs = (bool) $line->laborType?->is_absence; @endphp
                     <tr>
-                        <td>{{ $line->laborType?->name ?? '—' }}</td>
+                        <td>{{ $line->laborType?->name ?? '—' }}{{ $isAbs ? ' (' . ($line->laborType?->is_paid ? 'pagada' : 'sin goce') . ')' : '' }}</td>
                         <td>{{ $line->laborType?->level3?->name ?? '—' }}</td>
                         <td>{{ $emp['full_name'] }}</td>
                         <td>{{ \Carbon\Carbon::parse($date)->format('d/m/Y') }}</td>
-                        <td>{{ ($line->payment_type ?? 'trato') === 'dia' ? 'Al día' : 'A trato' }}</td>
+                        <td>{{ $isAbs ? 'Ausencia' : (($line->payment_type ?? 'trato') === 'dia' ? 'Al día' : 'A trato') }}</td>
                         <td>{{ $line->rate }}</td>
                         <td>{{ $line->quantity }}</td>
                         <td>{{ $line->amount }}</td>
-                        <td>{{ $line->workdays }}</td>
+                        <td>{{ $isAbs ? '' : $line->workdays }}</td>
                         <td>{{ $line->bonus_amount ?: '' }}</td>
                         <td>{{ $line->target_price_bonus ?: '' }}</td>
                     </tr>

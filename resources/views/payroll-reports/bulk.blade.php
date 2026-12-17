@@ -179,7 +179,12 @@
                         @foreach($days[$date]['lines'] as $li)
                             <tr>
                                 <td>{{ \Carbon\Carbon::parse($date)->format('d/m') }}</td>
-                                <td>{{ $li['labor_type'] ?? '—' }}</td>
+                                <td>
+                                    {{ $li['labor_type'] ?? '—' }}
+                                    @if(!empty($li['is_absence']))
+                                        <span style="color:#b45309;">(Ausencia {{ !empty($li['is_paid']) ? 'pagada' : 'sin goce' }})</span>
+                                    @endif
+                                </td>
                                 <td>
                                     {{ $li['labor_rate'] ?? '—' }}
                                     @if($li['payment_type'] === 'dia')
@@ -188,7 +193,7 @@
                                 </td>
                                 <td class="right">{{ $li['rate'] ? number_format($li['rate'], 0, ',', '.') : '—' }}</td>
                                 <td class="right">{{ $li['payment_type'] === 'trato' ? $li['quantity'] : '—' }}</td>
-                                <td class="right">{{ $li['payment_type'] === 'dia' ? $li['workdays'] : '—' }}</td>
+                                <td class="right">{{ !empty($li['is_absence']) ? 'Aus.' : ($li['payment_type'] === 'dia' ? $li['workdays'] : '—') }}</td>
                                 <td class="right">
                                     @if($li['payment_type'] === 'trato')
                                         $ {{ number_format($li['amount'], 0, ',', '.') }}

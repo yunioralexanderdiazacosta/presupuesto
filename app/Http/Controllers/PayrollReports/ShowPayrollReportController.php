@@ -58,15 +58,21 @@ class ShowPayrollReportController extends Controller
         $totalBonusObjetivo = 0;
         $totalWorkdays = 0;
         $daysWorked = 0;
+        $absenceDays = 0;
 
         foreach ($dates as $date) {
             $dayYields = $yieldsByDate->get($date, collect());
 
-            if ($dayYields->isNotEmpty()) {
+            // Las ausencias no cuentan como día trabajado ni como jornada (JH)
+            $workedYields = $dayYields->reject(fn($y) => (bool) $y->laborType?->is_absence);
+            if ($workedYields->isNotEmpty()) {
                 $daysWorked++;
             }
+            if ($dayYields->count() > $workedYields->count()) {
+                $absenceDays++;
+            }
 
-            $dayWorkdays = $dayYields->sum('workdays');
+            $dayWorkdays = $workedYields->sum('workdays');
 
             $days[$date] = [
                 'amount' => $dayYields->sum('amount'),
@@ -74,6 +80,8 @@ class ShowPayrollReportController extends Controller
                 'target_bonus' => $dayYields->sum('target_price_bonus'),
                 'workdays' => round((float) $dayWorkdays, 2),
                 'lines' => $dayYields->map(fn($y) => [
+                    'is_absence' => (bool) $y->laborType?->is_absence,
+                    'is_paid' => (bool) $y->laborType?->is_paid,
                     'payment_type' => $y->payment_type ?? 'trato',
                     'labor_type' => $y->laborType?->name,
                     'labor_rate' => $y->laborRate?->name,
@@ -183,6 +191,7 @@ class ShowPayrollReportController extends Controller
                 'descuentos' => $totalDescuentos,
                 'workdays' => round((float) $totalWorkdays, 2),
                 'days_worked' => $daysWorked,
+                'absence_days' => $absenceDays,
                 'neto' => $totalNeto,
             ],
         ]);
