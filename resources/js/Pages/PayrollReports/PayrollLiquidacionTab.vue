@@ -13,7 +13,7 @@
                     class="btn btn-falcon-default btn-sm"
                 />
             </div>
-            <div class="table-responsive">
+            <div class="table-responsive payroll-scroll">
                 <table class="table table-sm table-hover mb-0" style="font-size: 0.76rem;">
                     <thead>
                         <tr>
@@ -231,6 +231,21 @@ const excelData = computed(() => props.rows.map(r => ({
 </script>
 
 <style scoped>
+/* Scroll propio: encabezado y totales siempre visibles */
+.payroll-scroll {
+    max-height: 65vh;
+    overflow: auto;
+}
+.payroll-scroll thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+}
+.payroll-scroll tfoot td {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+}
 thead th {
     background-color: #4a5568 !important;
     color: #fff !important;

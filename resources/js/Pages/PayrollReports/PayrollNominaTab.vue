@@ -29,7 +29,7 @@
             <p>No hay datos de nómina para <strong>{{ monthLabel }}</strong>.</p>
         </div>
 
-        <div v-else class="table-responsive">
+        <div v-else class="table-responsive payroll-scroll">
             <table class="table table-sm table-hover mb-0" style="font-size: 0.8rem;">
                 <thead class="nomina-head">
                     <tr>
@@ -118,6 +118,22 @@ const excelData = computed(() =>
 </script>
 
 <style scoped>
+/* Scroll solo si el contenido supera el alto máximo; encabezado y totales fijos */
+.payroll-scroll {
+    max-height: 65vh;
+    overflow: auto;
+}
+.payroll-scroll thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+}
+.payroll-scroll tfoot td {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    background-color: #fff !important;
+}
 .nomina-head th {
     background-color: #1a3c5e !important;
     color: #fff !important;

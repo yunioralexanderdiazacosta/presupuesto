@@ -11,6 +11,7 @@ export const changelog = [
     titulo: 'Remuneraciones — Resumen Liquidación: Cargo y Labor',
     items: [
       'En el Resumen Liquidación se agregaron las columnas "Cargo" y "Labor" del contrato, después de "Tipo", también incluidas en la exportación a Excel.',
+      'La columna "Labor" es angosta por defecto y se puede ensanchar o reducir con un botón en su encabezado.',
     ]
   },
   {

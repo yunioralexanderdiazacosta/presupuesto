@@ -21,7 +21,7 @@
                     class="btn btn-falcon-default btn-sm"
                 />
             </div>
-            <div class="table-responsive">
+            <div class="table-responsive payroll-scroll">
                 <table class="table table-sm table-hover mb-0" style="font-size: 0.78rem;">
                     <thead class="payroll-head" style="background-color: #b8d0e0;">
                         <tr>
@@ -150,3 +150,23 @@ const excelData = computed(() => props.employees.map(emp => ({
     promedio_jh: emp.total_workdays > 0 ? Math.round(emp.total_neto / emp.total_workdays) : 0,
 })));
 </script>
+
+<style scoped>
+/* Scroll propio: encabezado y totales siempre visibles */
+.payroll-scroll {
+    max-height: 65vh;
+    overflow: auto;
+}
+.payroll-scroll thead th {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background-color: #b8d0e0;
+}
+.payroll-scroll tfoot td {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    background-color: #e9eef3;
+}
+</style>
