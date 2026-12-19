@@ -39,6 +39,12 @@ const links = [
 
 const term = ref('');
 const statusFilter = ref('');
+const statusOptions = [
+    { value: '', label: 'Todos' },
+    { value: 'dispatched', label: 'Despachado (sin recepcionar)' },
+    { value: 'received', label: 'En packing (con lotes por procesar)' },
+    { value: 'processed', label: 'Procesado' },
+];
 const selectedBranchIds = ref([]);
 const selectedReasonIds = ref([]);
 const selectedVarietyIds = ref([]);
@@ -116,6 +122,12 @@ const filteredRows = computed(() => {
     if (!statusFilter.value) return scopedRows.value;
     return scopedRows.value.filter(item => item.status === statusFilter.value);
 });
+
+const allRows = computed(() => Array.isArray(props.dispatches) ? props.dispatches : []);
+
+// Las guías filtradas se ocultan con v-show en vez de quitarlas del DOM: recrear cientos de filas
+// con iconos obliga a Font Awesome (modo SVG) a reprocesar cada icono y congela la página.
+const visibleIds = computed(() => new Set(filteredRows.value.map(item => item.id)));
 
 // Totales
 const totalKgDispatched = computed(() => scopedRows.value.reduce((sum, d) => sum + Number(d.kg_dispatched || 0), 0));
@@ -492,12 +504,14 @@ function getLotClassificationStatus(lot) {
                     </div>
                     <div style="flex: 1 1 150px; min-width: 140px;">
                         <label class="form-label fw-bold mb-1"><i class="fas fa-flag me-1"></i> Estado</label>
-                        <select v-model="statusFilter" class="form-select form-select-sm">
-                            <option value="">Todos</option>
-                            <option value="dispatched">Despachado (sin recepcionar)</option>
-                            <option value="received">En packing (con lotes por procesar)</option>
-                            <option value="processed">Procesado</option>
-                        </select>
+                        <Multiselect
+                            v-model="statusFilter"
+                            :options="statusOptions"
+                            :can-clear="false"
+                            :searchable="false"
+                            placeholder="Todos"
+                            class="multiselect-blue multiselect-filter"
+                        />
                     </div>
                     <div style="flex: 0 1 140px; min-width: 130px;">
                         <label class="form-label fw-bold mb-1"><i class="fas fa-calendar-alt me-1"></i> Desde</label>
@@ -540,7 +554,7 @@ function getLotClassificationStatus(lot) {
                             </tr>
                         </thead>
                         <!-- Un tbody por guía: cada lote es una fila y los datos de la guía se agrupan con rowspan -->
-                        <tbody v-for="item in filteredRows" :key="item.id" style="border-top: 2px solid #9da9bb;">
+                        <tbody v-for="item in allRows" v-show="visibleIds.has(item.id)" :key="item.id" style="border-top: 2px solid #9da9bb;">
                             <tr v-for="(lot, idx) in (item.lots && item.lots.length ? item.lots : [null])" :key="lot ? lot.id : 'sin-lote'">
                                 <template v-if="idx === 0">
                                     <td :rowspan="Math.max(item.lots?.length || 0, 1)">

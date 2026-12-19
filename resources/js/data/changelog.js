@@ -7,6 +7,13 @@
 
 export const changelog = [
   {
+    fecha: '2026-12-19',
+    titulo: 'Cosecha — Filtros de despachos más rápidos',
+    items: [
+      'Al cambiar los filtros (Estado, Sucursal, Razón Social, Variedad) la lista de despachos responde al instante y la página ya no se queda pegada.',
+    ]
+  },
+  {
     fecha: '2026-12-17',
     titulo: 'Remuneraciones — Resumen Liquidación: Cargo y Labor',
     items: [
