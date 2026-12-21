@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Branch;
 use App\Models\CompanyReason;
 use App\Models\CostCenter;
 use App\Models\CreditDebitNote;
@@ -39,6 +40,14 @@ class OutflowsDashboardController extends Controller
             ->toArray();
         $company_reason_id = count($company_reason_ids) > 0 ? $company_reason_ids : null;
 
+        $branch_ids = collect($request->input('branch_ids', []))
+            ->map(fn($id) => (int) $id)
+            ->filter()
+            ->unique()
+            ->values()
+            ->toArray();
+        $branch_id = count($branch_ids) > 0 ? $branch_ids : null;
+
         // Obtener dollar_price del admin del equipo
         $adminUser = \App\Models\User::where('team_id', $team_id)
             ->role('Admin')
@@ -48,27 +57,80 @@ class OutflowsDashboardController extends Controller
         return Inertia::render('OutflowsDashboard', [
             'dollarPrice'           => $dollarPrice,
             'isAdmin'               => $user->hasRole('Admin'),
+            'branches'              => $this->getBranches($season_id, $team_id),
+            'activeBranchIds'       => $branch_ids,
             'companyReasons'        => $this->getCompanyReasons($season_id, $team_id),
+            'companyReasonBranches' => $this->getCompanyReasonBranches($season_id, $team_id),
             'activeCompanyReasonIds' => $company_reason_ids,
-            'summary'               => $this->getSummary($season_id, $team_id, $company_reason_id),
-            'investments'           => $this->getInvestmentsTotal($season_id, $team_id, $company_reason_id),
-            'expenses'              => $this->getExpensesTotal($season_id, $team_id, $company_reason_id),
-            'invoices'              => $this->getInvoicesTotal($season_id, $team_id, $company_reason_id),
-            'creditNotes'           => $this->getCreditNotesTotal($season_id, $team_id, $company_reason_id),
-            'debitNotes'            => $this->getDebitNotesTotal($season_id, $team_id, $company_reason_id),
-            'byLevel1'              => $this->getOutflowsByLevel1($season_id, $team_id, $company_reason_id),
+            'summary'               => $this->getSummary($season_id, $team_id, $company_reason_id, $branch_id),
+            'investments'           => $this->getInvestmentsTotal($season_id, $team_id, $company_reason_id, $branch_id),
+            'expenses'              => $this->getExpensesTotal($season_id, $team_id, $company_reason_id, $branch_id),
+            'invoices'              => $this->getInvoicesTotal($season_id, $team_id, $company_reason_id, $branch_id),
+            'creditNotes'           => $this->getCreditNotesTotal($season_id, $team_id, $company_reason_id, $branch_id),
+            'debitNotes'            => $this->getDebitNotesTotal($season_id, $team_id, $company_reason_id, $branch_id),
+            'byLevel1'              => $this->getOutflowsByLevel1($season_id, $team_id, $company_reason_id, $branch_id),
             'byLevel2'              => $this->mergePayrollIntoLevel2(
-                $this->getOutflowsByLevel2($season_id, $team_id, $company_reason_id),
-                $this->getPayrollByLevel2($team_id, $season_id, $company_reason_id)
+                $this->getOutflowsByLevel2($season_id, $team_id, $company_reason_id, $branch_id),
+                $this->getPayrollByLevel2($team_id, $season_id, $company_reason_id, null, $branch_id)
             ),
-            'byProject'             => $this->getOutflowsByProject($season_id, $team_id, $company_reason_id),
-            'byDevelopmentState'    => $this->getTotalsByDevelopmentState($season_id, $team_id, $company_reason_id),
-            'byDevelopmentStateWithoutInvestments' => $this->getTotalsByDevelopmentStateWithoutInvestments($season_id, $team_id, $company_reason_id),
-            'investmentsByDevState' => $this->getInvestmentsByDevelopmentState($season_id, $team_id, $company_reason_id),
-            'costoKiloAcumulado'    => $this->getCostoKiloAcumulado($season_id, $team_id, $company_reason_id),
-            'payrollSummary'        => $this->getPayrollSummary($team_id, $season_id, $company_reason_id),
-            'payrollByDevState'     => $this->getPayrollByDevelopmentState($team_id, $season_id, $company_reason_id),
+            'byProject'             => $this->getOutflowsByProject($season_id, $team_id, $company_reason_id, $branch_id),
+            'byDevelopmentState'    => $this->getTotalsByDevelopmentState($season_id, $team_id, $company_reason_id, $branch_id),
+            'byDevelopmentStateWithoutInvestments' => $this->getTotalsByDevelopmentStateWithoutInvestments($season_id, $team_id, $company_reason_id, $branch_id),
+            'investmentsByDevState' => $this->getInvestmentsByDevelopmentState($season_id, $team_id, $company_reason_id, $branch_id),
+            'costoKiloAcumulado'    => $this->getCostoKiloAcumulado($season_id, $team_id, $company_reason_id, $branch_id),
+            'payrollSummary'        => $this->getPayrollSummary($team_id, $season_id, $company_reason_id, null, $branch_id),
+            'payrollByDevState'     => $this->getPayrollByDevelopmentState($team_id, $season_id, $company_reason_id, $branch_id),
         ]);
+    }
+
+    /**
+     * Sucursales de la temporada para el selector del filtro.
+     */
+    private function getBranches($season_id, $team_id): array
+    {
+        return Branch::where('team_id', $team_id)
+            ->where('season_id', $season_id)
+            ->orderBy('name')
+            ->get(['id', 'name'])
+            ->map(fn($branch) => ['value' => $branch->id, 'label' => $branch->name])
+            ->toArray();
+    }
+
+    /**
+     * Pares razón social / sucursal existentes (facturas por línea y centros de
+     * costo). Permite que el selector de razón social muestre solo las opciones
+     * válidas para las sucursales elegidas.
+     */
+    private function getCompanyReasonBranches($season_id, $team_id): array
+    {
+        $fromInvoices = DB::table('invoices as i')
+            ->join('invoice_products as ip', 'i.id', '=', 'ip.invoice_id')
+            ->where('i.team_id', $team_id)
+            ->where('i.season_id', $season_id)
+            ->whereNotNull('i.company_reason_id')
+            ->whereNotNull('ip.branch_id')
+            ->select('i.company_reason_id', 'ip.branch_id')
+            ->distinct()
+            ->get();
+
+        $fromCostCenters = DB::table('cost_centers as cc')
+            ->join('seasons as s', 'cc.season_id', '=', 's.id')
+            ->where('cc.season_id', $season_id)
+            ->where('s.team_id', $team_id)
+            ->whereNotNull('cc.company_reason_id')
+            ->whereNotNull('cc.branch_id')
+            ->select('cc.company_reason_id', 'cc.branch_id')
+            ->distinct()
+            ->get();
+
+        return $fromInvoices->merge($fromCostCenters)
+            ->map(fn($row) => [
+                'company_reason_id' => (int) $row->company_reason_id,
+                'branch_id' => (int) $row->branch_id,
+            ])
+            ->unique(fn($row) => $row['company_reason_id'] . '-' . $row['branch_id'])
+            ->values()
+            ->toArray();
     }
 
     /**
@@ -105,11 +167,16 @@ class OutflowsDashboardController extends Controller
      * tabla cost_centers unida (vía outflow_cost_center). La razón social se
      * toma del centro de costo del consumo, NO de la factura de origen.
      */
-    private function addCompanyReasonJoin($query, $company_reason_id)
+    private function addCompanyReasonJoin($query, $company_reason_id, $branch_ids = null)
     {
-        if (!$company_reason_id) return $query;
-        $ids = is_array($company_reason_id) ? $company_reason_id : [$company_reason_id];
-        return $query->whereIn('cost_centers.company_reason_id', $ids);
+        if ($company_reason_id) {
+            $ids = is_array($company_reason_id) ? $company_reason_id : [$company_reason_id];
+            $query->whereIn('cost_centers.company_reason_id', $ids);
+        }
+        if ($branch_ids) {
+            $query->whereIn('cost_centers.branch_id', (array) $branch_ids);
+        }
+        return $query;
     }
 
     /**
@@ -144,7 +211,7 @@ class OutflowsDashboardController extends Controller
         return $level2Data;
     }
 
-    private function getSummary($season_id, $team_id, $company_reason_id = null)
+    private function getSummary($season_id, $team_id, $company_reason_id = null, $branch_id = null)
     {
         try {
             $outflows = Outflow::where('season_id', $season_id)
@@ -155,11 +222,11 @@ class OutflowsDashboardController extends Controller
             $totalAmount = 0.0;
             $totalCount = 0;
             foreach ($outflows as $outflow) {
-                if (!$this->outflowMatchesCompanyReason($outflow, $company_reason_id)) {
+                if (!$this->outflowMatchesCompanyReason($outflow, $company_reason_id, null, $branch_id)) {
                     continue;
                 }
                 $totalCount++;
-                $totalAmount += $this->proratedOutflowAmount($outflow, $company_reason_id);
+                $totalAmount += $this->proratedOutflowAmount($outflow, $company_reason_id, null, $branch_id);
             }
 
             return [
@@ -178,7 +245,7 @@ class OutflowsDashboardController extends Controller
         }
     }
 
-    private function getInvestmentsTotal($season_id, $team_id, $company_reason_id = null)
+    private function getInvestmentsTotal($season_id, $team_id, $company_reason_id = null, $branch_id = null)
     {
         try {
             $outflows = Outflow::where('season_id', $season_id)
@@ -192,11 +259,11 @@ class OutflowsDashboardController extends Controller
             $totalAmount = 0.0;
             $totalCount = 0;
             foreach ($outflows as $outflow) {
-                if (!$this->outflowMatchesCompanyReason($outflow, $company_reason_id)) {
+                if (!$this->outflowMatchesCompanyReason($outflow, $company_reason_id, null, $branch_id)) {
                     continue;
                 }
                 $totalCount++;
-                $totalAmount += $this->proratedOutflowAmount($outflow, $company_reason_id);
+                $totalAmount += $this->proratedOutflowAmount($outflow, $company_reason_id, null, $branch_id);
             }
 
             return [
@@ -212,7 +279,7 @@ class OutflowsDashboardController extends Controller
         }
     }
 
-    private function getExpensesTotal($season_id, $team_id, $company_reason_id = null)
+    private function getExpensesTotal($season_id, $team_id, $company_reason_id = null, $branch_id = null)
     {
         try {
             $outflows = Outflow::where('season_id', $season_id)
@@ -226,11 +293,11 @@ class OutflowsDashboardController extends Controller
             $totalAmount = 0.0;
             $totalCount = 0;
             foreach ($outflows as $outflow) {
-                if (!$this->outflowMatchesCompanyReason($outflow, $company_reason_id)) {
+                if (!$this->outflowMatchesCompanyReason($outflow, $company_reason_id, null, $branch_id)) {
                     continue;
                 }
                 $totalCount++;
-                $totalAmount += $this->proratedOutflowAmount($outflow, $company_reason_id);
+                $totalAmount += $this->proratedOutflowAmount($outflow, $company_reason_id, null, $branch_id);
             }
 
             return [
@@ -246,13 +313,14 @@ class OutflowsDashboardController extends Controller
         }
     }
 
-    private function getInvoicesTotal($season_id, $team_id, $company_reason_id = null)
+    private function getInvoicesTotal($season_id, $team_id, $company_reason_id = null, $branch_id = null)
     {
         try {
             $invoices = Invoice::where('season_id', $season_id)
                 ->where('team_id', $team_id)
                 ->when($company_reason_id, fn($q) => $q->whereIn('company_reason_id', $company_reason_id))
-                ->with('invoiceProducts')
+                ->when($branch_id, fn($q) => $q->whereHas('invoiceProducts', fn($p) => $p->whereIn('branch_id', $branch_id)))
+                ->with(['invoiceProducts' => fn($p) => $p->when($branch_id, fn($q) => $q->whereIn('branch_id', $branch_id))])
                 ->get();
 
             $totalCount = $invoices->count();
@@ -277,7 +345,24 @@ class OutflowsDashboardController extends Controller
         }
     }
 
-    private function getCreditNotesTotal($season_id, $team_id, $company_reason_id = null)
+    /**
+     * Deja solo las líneas de nota que pertenecen a las sucursales filtradas
+     * (la de la propia línea o, si no tiene, la de la línea de factura original)
+     * y descarta las notas que se quedan sin líneas.
+     */
+    private function keepNotesWithBranchItems($notes, $branch_id)
+    {
+        if (!$branch_id) return $notes;
+
+        return $notes->map(function ($note) use ($branch_id) {
+            $note->setRelation('items', $note->items->filter(
+                fn($item) => in_array((int) ($item->branch_id ?? $item->invoiceProduct?->branch_id), $branch_id, true)
+            )->values());
+            return $note;
+        })->filter(fn($note) => $note->items->isNotEmpty())->values();
+    }
+
+    private function getCreditNotesTotal($season_id, $team_id, $company_reason_id = null, $branch_id = null)
     {
         try {
             $notes = CreditDebitNote::where('season_id', $season_id)
@@ -285,8 +370,10 @@ class OutflowsDashboardController extends Controller
                 ->where('type', 'credito')
                 ->where('affects_inventory', 1)
                 ->when($company_reason_id, fn($q) => $q->whereHas('invoice', fn($iq) => $iq->whereIn('company_reason_id', $company_reason_id)))
-                ->with('items')
+                ->with($branch_id ? 'items.invoiceProduct' : 'items')
                 ->get();
+
+            $notes = $this->keepNotesWithBranchItems($notes, $branch_id);
 
             $totalCount = $notes->count();
 
@@ -310,7 +397,7 @@ class OutflowsDashboardController extends Controller
         }
     }
 
-    private function getDebitNotesTotal($season_id, $team_id, $company_reason_id = null)
+    private function getDebitNotesTotal($season_id, $team_id, $company_reason_id = null, $branch_id = null)
     {
         try {
             $notes = CreditDebitNote::where('season_id', $season_id)
@@ -318,8 +405,10 @@ class OutflowsDashboardController extends Controller
                 ->where('type', 'debito')
                 ->where('affects_inventory', 1)
                 ->when($company_reason_id, fn($q) => $q->whereHas('invoice', fn($iq) => $iq->whereIn('company_reason_id', $company_reason_id)))
-                ->with('items')
+                ->with($branch_id ? 'items.invoiceProduct' : 'items')
                 ->get();
+
+            $notes = $this->keepNotesWithBranchItems($notes, $branch_id);
 
             $totalCount = $notes->count();
 
@@ -353,7 +442,7 @@ class OutflowsDashboardController extends Controller
      * @param int $team_id
      * @return array Arreglo con labels (nombres de level1) y data (totales)
      */
-    private function getOutflowsByLevel1($season_id, $team_id, $company_reason_id = null)
+    private function getOutflowsByLevel1($season_id, $team_id, $company_reason_id = null, $branch_id = null)
     {
         try {
             $outflows = Outflow::where('season_id', $season_id)
@@ -374,7 +463,7 @@ class OutflowsDashboardController extends Controller
 
             foreach ($outflows as $outflow) {
                 // Monto prorrateado según la razón social del centro de costo
-                $amount = $this->proratedOutflowAmount($outflow, $company_reason_id);
+                $amount = $this->proratedOutflowAmount($outflow, $company_reason_id, null, $branch_id);
                 if ($amount <= 0) {
                     continue;
                 }
@@ -423,7 +512,7 @@ class OutflowsDashboardController extends Controller
      * @param int $team_id
      * @return array Arreglo con labels (nombres de level2) y data (totales)
      */
-    private function getOutflowsByLevel2($season_id, $team_id, $company_reason_id = null)
+    private function getOutflowsByLevel2($season_id, $team_id, $company_reason_id = null, $branch_id = null)
     {
         try {
             $outflows = Outflow::where('season_id', $season_id)
@@ -444,7 +533,7 @@ class OutflowsDashboardController extends Controller
 
             foreach ($outflows as $outflow) {
                 // Monto prorrateado según la razón social del centro de costo
-                $amount = $this->proratedOutflowAmount($outflow, $company_reason_id);
+                $amount = $this->proratedOutflowAmount($outflow, $company_reason_id, null, $branch_id);
                 if ($amount <= 0) {
                     continue;
                 }
@@ -504,7 +593,7 @@ class OutflowsDashboardController extends Controller
         }
     }
 
-    private function getOutflowsByProject($season_id, $team_id, $company_reason_id = null)
+    private function getOutflowsByProject($season_id, $team_id, $company_reason_id = null, $branch_id = null)
     {
         try {
             $outflows = Outflow::where('season_id', $season_id)
@@ -516,7 +605,7 @@ class OutflowsDashboardController extends Controller
 
             foreach ($outflows as $outflow) {
                 // Monto prorrateado según la razón social del centro de costo
-                $amount = $this->proratedOutflowAmount($outflow, $company_reason_id);
+                $amount = $this->proratedOutflowAmount($outflow, $company_reason_id, null, $branch_id);
                 if ($amount <= 0) {
                     continue;
                 }
@@ -555,7 +644,7 @@ class OutflowsDashboardController extends Controller
         }
     }
 
-    private function getTotalsByDevelopmentState($season_id, $team_id, $company_reason_id = null)
+    private function getTotalsByDevelopmentState($season_id, $team_id, $company_reason_id = null, $branch_id = null)
     {
         try {
             $surfaceTotalsSubquery = DB::table('outflow_cost_center')
@@ -577,7 +666,7 @@ class OutflowsDashboardController extends Controller
                 ->leftJoin('invoice_products', 'outflows.invoice_product_id', '=', 'invoice_products.id')
                 ->leftJoin('credit_debit_note_items', 'outflows.credit_debit_note_item_id', '=', 'credit_debit_note_items.id');
 
-            $query = $this->addCompanyReasonJoin($query, $company_reason_id);
+            $query = $this->addCompanyReasonJoin($query, $company_reason_id, $branch_id);
 
             $results = $query->selectRaw("
                     development_states.id,
@@ -617,7 +706,7 @@ class OutflowsDashboardController extends Controller
      * resumen "con inversiones", cuánto de cada estado de desarrollo corresponde
      * específicamente a inversiones.
      */
-    private function getInvestmentsByDevelopmentState($season_id, $team_id, $company_reason_id = null)
+    private function getInvestmentsByDevelopmentState($season_id, $team_id, $company_reason_id = null, $branch_id = null)
     {
         try {
             $surfaceTotalsSubquery = DB::table('outflow_cost_center')
@@ -643,7 +732,7 @@ class OutflowsDashboardController extends Controller
                 ->leftJoin('invoice_products', 'outflows.invoice_product_id', '=', 'invoice_products.id')
                 ->leftJoin('credit_debit_note_items', 'outflows.credit_debit_note_item_id', '=', 'credit_debit_note_items.id');
 
-            $query = $this->addCompanyReasonJoin($query, $company_reason_id);
+            $query = $this->addCompanyReasonJoin($query, $company_reason_id, $branch_id);
 
             $results = $query->selectRaw("
                     development_states.id,
@@ -668,7 +757,7 @@ class OutflowsDashboardController extends Controller
         }
     }
 
-    private function getTotalsByDevelopmentStateWithoutInvestments($season_id, $team_id, $company_reason_id = null)
+    private function getTotalsByDevelopmentStateWithoutInvestments($season_id, $team_id, $company_reason_id = null, $branch_id = null)
     {
         try {
             $surfaceTotalsSubquery = DB::table('outflow_cost_center')
@@ -695,7 +784,7 @@ class OutflowsDashboardController extends Controller
                       ->orWhereRaw('LOWER(operations.name) NOT LIKE ?', ['%inversion%']);
                 });
 
-            $query = $this->addCompanyReasonJoin($query, $company_reason_id);
+            $query = $this->addCompanyReasonJoin($query, $company_reason_id, $branch_id);
 
             $results = $query->selectRaw("
                     development_states.id,
@@ -735,6 +824,7 @@ class OutflowsDashboardController extends Controller
                 ->where('season_id', $season_id)
                 ->whereNotNull('development_state_id')
                 ->where('surface', '>', 0)
+                ->when($branch_id, fn($q) => $q->whereIn('branch_id', $branch_id))
                 ->select('development_state_id', DB::raw('SUM(surface) as total_surface'))
                 ->groupBy('development_state_id')
                 ->pluck('total_surface', 'development_state_id');
@@ -782,12 +872,12 @@ class OutflowsDashboardController extends Controller
      * @param int $team_id
      * @return array
      */
-    private function getCostoKiloAcumulado($season_id, $team_id, $company_reason_id = null)
+    private function getCostoKiloAcumulado($season_id, $team_id, $company_reason_id = null, $branch_id = null)
     {
         try {
-            $totalProduccion = $this->getTotalProduccion($season_id, $team_id, $company_reason_id);
+            $totalProduccion = $this->getTotalProduccion($season_id, $team_id, $company_reason_id, $branch_id);
 
-            $totalEstimatedKilosData = $this->getTotalEstimatedKilos($season_id, $team_id, $company_reason_id);
+            $totalEstimatedKilosData = $this->getTotalEstimatedKilos($season_id, $team_id, $company_reason_id, $branch_id);
             $kilosByEstimate = $totalEstimatedKilosData['kilosByEstimate'] ?? [];
             $defaultStatusId = $totalEstimatedKilosData['defaultEstimateStatusId'] ?? null;
             $kilosByFruit = ($defaultStatusId && isset($kilosByEstimate[$defaultStatusId]))
@@ -823,7 +913,7 @@ class OutflowsDashboardController extends Controller
         }
     }
 
-    private function getTotalProduccion($season_id, $team_id, $company_reason_id = null)
+    private function getTotalProduccion($season_id, $team_id, $company_reason_id = null, $branch_id = null)
     {
         try {
             $surfaceTotalsSubquery = DB::table('outflow_cost_center')
@@ -848,7 +938,7 @@ class OutflowsDashboardController extends Controller
                 ->whereRaw("LOWER(REPLACE(development_states.name, 'ó', 'o')) LIKE ?", ['%produccion%'])
                 ->whereRaw("LOWER(operations.name) = ?", ['gasto']);
 
-            $query = $this->addCompanyReasonJoin($query, $company_reason_id);
+            $query = $this->addCompanyReasonJoin($query, $company_reason_id, $branch_id);
 
             $result = $query->selectRaw("
                     COALESCE(SUM(

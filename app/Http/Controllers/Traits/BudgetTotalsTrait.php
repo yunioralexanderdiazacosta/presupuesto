@@ -364,7 +364,8 @@ trait BudgetTotalsTrait
                 $q->whereHas('costCenterVariety.costCenter', fn($cc) => $cc->whereIn('company_reason_id', $ids));
             })
             ->when($branch_id, function($q) use ($branch_id) {
-                $q->whereHas('costCenterVariety.costCenter', fn($cc) => $cc->where('branch_id', $branch_id));
+                $ids = is_array($branch_id) ? $branch_id : [$branch_id];
+                $q->whereHas('costCenterVariety.costCenter', fn($cc) => $cc->whereIn('branch_id', $ids));
             })
             ->with(['estimateStatus', 'costCenterVariety'])
             ->get();

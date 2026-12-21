@@ -8,6 +8,15 @@
 export const changelog = [
   {
     fecha: '2026-12-21',
+    titulo: 'Dashboard de Salidas — Filtro por sucursal',
+    items: [
+      'Puedes filtrar el dashboard por una o varias sucursales antes de seleccionar la razón social.',
+      'Las razones sociales disponibles se ajustan a las sucursales elegidas.',
+      'Consumos, remuneraciones, estimaciones de producción y costo por kilo se calculan según la sucursal de los centros de costo; las facturas y notas, según la sucursal de cada producto.',
+    ]
+  },
+  {
+    fecha: '2026-12-21',
     titulo: 'Dashboard Comparativo — Filtro por sucursal',
     items: [
       'Puedes filtrar el dashboard por una o varias sucursales antes de seleccionar la razón social.',

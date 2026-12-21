@@ -174,7 +174,7 @@ trait PayrollDataTrait
      *
      * @return array [{id, name, total}]
      */
-    public function getPayrollByDevelopmentState(int $teamId, int $seasonId, array|null $companyReasonId = null): array
+    public function getPayrollByDevelopmentState(int $teamId, int $seasonId, array|null $companyReasonId = null, array|null $branchIds = null): array
     {
         $contractIds = Contract::where('team_id', $teamId)->pluck('id');
 
@@ -201,6 +201,9 @@ trait PayrollDataTrait
 
         if ($companyReasonId) {
             $yieldsQuery->whereIn('cc.company_reason_id', $companyReasonId);
+        }
+        if ($branchIds) {
+            $yieldsQuery->whereIn('cc.branch_id', $branchIds);
         }
 
         $yieldsRows = $yieldsQuery->selectRaw("
@@ -249,6 +252,9 @@ trait PayrollDataTrait
             if ($companyReasonId) {
                 $bonusQuery->whereIn('cc.company_reason_id', $companyReasonId);
             }
+            if ($branchIds) {
+                $bonusQuery->whereIn('cc.branch_id', $branchIds);
+            }
 
             $bonusRows = $bonusQuery->selectRaw("
                     development_states.id,
@@ -295,6 +301,9 @@ trait PayrollDataTrait
 
             if ($companyReasonId) {
                 $otQuery->whereIn('cc.company_reason_id', $companyReasonId);
+            }
+            if ($branchIds) {
+                $otQuery->whereIn('cc.branch_id', $branchIds);
             }
 
             $otRows = $otQuery->selectRaw("

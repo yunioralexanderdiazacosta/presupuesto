@@ -113,7 +113,10 @@ const props = defineProps({
     dollarPrice: { type: Number, default: 970 },
     isAdmin:     { type: Boolean, default: false },
     companyReasons:         { type: Array,  default: () => [] },
+    companyReasonBranches:  { type: Array,  default: () => [] },
     activeCompanyReasonIds: { type: Array,  default: () => [] },
+    branches:               { type: Array,  default: () => [] },
+    activeBranchIds:        { type: Array,  default: () => [] },
 });
 
 const title = 'Dashboard de Outflows';
@@ -126,18 +129,45 @@ const links = [
 // Toggle idioma ES/EN
 const isEnglish = ref(false);
 
-// Filtro Razón Social (multi-select con checkboxes)
+// Filtros Sucursal + Razón Social (multi-select, se combinan)
+const selectedBranches = ref(props.activeBranchIds ?? []);
 const selectedCompanyReasons = ref(props.activeCompanyReasonIds ?? []);
+
+// Con sucursales elegidas, solo se ofrecen las razones sociales que existen en ellas
+const companyReasonOptions = computed(() => {
+    if (!selectedBranches.value.length) return props.companyReasons;
+    const selected = new Set(selectedBranches.value.map(String));
+    const available = new Set(
+        (props.companyReasonBranches ?? [])
+            .filter(item => selected.has(String(item.branch_id)))
+            .map(item => String(item.company_reason_id))
+    );
+    return (props.companyReasons ?? []).filter(option => available.has(String(option.value)));
+});
+watch(selectedBranches, () => {
+    const available = new Set(companyReasonOptions.value.map(option => String(option.value)));
+    selectedCompanyReasons.value = selectedCompanyReasons.value.filter(id => available.has(String(id)));
+});
+
 const applyCompanyReasonFilter = () => {
-    const params = selectedCompanyReasons.value && selectedCompanyReasons.value.length > 0
-        ? { company_reason_ids: selectedCompanyReasons.value }
-        : {};
+    const params = {};
+    if (selectedBranches.value.length > 0) params.branch_ids = selectedBranches.value;
+    if (selectedCompanyReasons.value.length > 0) params.company_reason_ids = selectedCompanyReasons.value;
     router.get(
         route('outflows.dashboard'),
         params,
         { preserveScroll: false }
     );
 };
+
+const activeFiltersSummary = computed(() => {
+    const parts = [];
+    const br = props.activeBranchIds?.length ?? 0;
+    const rs = props.activeCompanyReasonIds?.length ?? 0;
+    if (br > 0) parts.push(br === 1 ? '1 sucursal' : `${br} sucursales`);
+    if (rs > 0) parts.push(rs === 1 ? '1 razón social' : `${rs} razones sociales`);
+    return parts.join(' · ');
+});
 
 const t = computed(() => isEnglish.value ? {
     dashboardTitle: 'Consumption & Billing Analysis Dashboard',
@@ -680,8 +710,38 @@ const totalCompras = computed(() => {
                         </div>
                     </div>
                 </div>
-                <!-- Filtro Razón Social -->
-                <div class="row mt-2 align-items-center g-1" v-if="companyReasons?.length > 0">
+                <!-- Filtros Sucursal + Razón Social -->
+                <div class="row mt-2 align-items-center g-1" v-if="branches?.length > 0 || companyReasons?.length > 0">
+                    <template v-if="branches?.length > 0">
+                        <div class="col-auto">
+                            <label class="form-label mb-0 small fw-semibold text-muted">
+                                <i class="fas fa-code-branch me-1"></i>Sucursal
+                                <span
+                                    v-tooltip="'Los consumos, remuneraciones y estimaciones se asignan según la sucursal del centro de costo; las facturas, según la sucursal de cada producto.'"
+                                    style="display:inline-block; cursor:help;"
+                                >
+                                    <i class="fas fa-info-circle ms-1 text-muted" style="font-size:0.75rem;"></i>
+                                </span>
+                            </label>
+                        </div>
+                        <div class="col" style="max-width: 320px;">
+                            <Multiselect
+                                v-model="selectedBranches"
+                                :options="branches"
+                                mode="multiple"
+                                :searchable="true"
+                                :close-on-select="false"
+                                :hide-selected="false"
+                                :multipleLabel="(vals) => vals.length ? vals.map(v => v.label).join(', ') : 'Todas las sucursales'"
+                                placeholder="Todas las sucursales"
+                                no-options-text="Sin opciones"
+                                no-results-text="Sin resultados"
+                                class="multiselect-sm multiselect-company-reason"
+                                :style="{'--ms-min-h': '1.9rem', '--ms-py': '0.25rem', '--ms-font-size': '0.78rem'}"
+                            />
+                        </div>
+                    </template>
+                    <template v-if="companyReasons?.length > 0">
                     <div class="col-auto">
                         <label class="form-label mb-0 small fw-semibold text-muted">
                             <i class="fas fa-building me-1"></i>Razón Social
@@ -696,7 +756,7 @@ const totalCompras = computed(() => {
                     <div class="col" style="max-width: 460px;">
                         <Multiselect
                             v-model="selectedCompanyReasons"
-                            :options="companyReasons"
+                            :options="companyReasonOptions"
                             mode="multiple"
                             :searchable="true"
                             :close-on-select="false"
@@ -709,6 +769,7 @@ const totalCompras = computed(() => {
                             :style="{'--ms-min-h': '1.9rem', '--ms-py': '0.25rem', '--ms-font-size': '0.78rem'}"
                         />
                     </div>
+                    </template>
                     <div class="col-auto ps-1">
                         <button
                             type="button"
@@ -717,8 +778,8 @@ const totalCompras = computed(() => {
                         >
                             <i class="fas fa-filter fa-xs me-1"></i>Aplicar
                         </button>
-                        <span v-if="props.activeCompanyReasonIds && props.activeCompanyReasonIds.length > 0" class="btn btn-sm btn-primary ms-1 pe-none" style="font-size:0.75rem;">
-                            {{ props.activeCompanyReasonIds.length }} filtradas
+                        <span v-if="activeFiltersSummary" class="btn btn-sm btn-primary ms-1 pe-none" style="font-size:0.75rem;">
+                            {{ activeFiltersSummary }}
                         </span>
                     </div>
                 </div>
