@@ -188,4 +188,79 @@ class CostCenterFindingsTest extends TestCase
 
         $this->assertCount(1, array_filter($alerts, fn($m) => str_contains($m, 'B no tiene producción procesada')));
     }
+
+    private function withAgrochemicals(array $products, array $orders = [], array $extra = []): array
+    {
+        return array_replace_recursive([
+            'dosis_por_orden' => $orders,
+            'agroquimicos' => [['productos' => $products]],
+        ], $extra);
+    }
+
+    public function test_lists_exactly_which_products_the_reference_cost_centers_lack_or_use_alone(): void
+    {
+        $fungicide = ['product_id' => 10, 'producto' => 'Fungicida A', 'dosis_ha' => 1.4, 'unidad' => 'LT', 'n_aplicaciones' => 2];
+        $dormex = ['product_id' => 20, 'producto' => 'Dormex', 'dosis_ha' => 1, 'unidad' => 'LT', 'n_aplicaciones' => 1];
+
+        $best = $this->costCenter(1, 'A', $this->withAgrochemicals([$fungicide, $dormex], [], ['kg' => ['total' => 150000.0, 'per_ha' => 15000.0]]));
+        $other = $this->costCenter(2, 'B', $this->withAgrochemicals([$fungicide]));
+
+        $findings = CostCenterFindings::build([$best, $other], '¿qué falta?');
+        $reference = $findings['consulta']['productos_segun_cuartel_de_referencia']['cuartel_de_mayor_kg_ha'];
+
+        $this->assertSame('A', $findings['presencia']['referencias']['mayor_kg_ha']);
+        $this->assertSame(['Dormex (agroquímico)'], $reference['productos_que_solo_uso_este_cuartel']);
+        $this->assertSame([], $reference['productos_que_usaron_otros_cuarteles_y_este_no']);
+        $this->assertSame('Dormex', $findings['presencia']['productos'][0]['producto']);
+        $this->assertFalse($findings['presencia']['productos'][0]['en_todos']);
+
+        // Si el de mayor rendimiento fuera B, Dormex sería un producto que usó A y a B le falta
+        $swapped = CostCenterFindings::build([
+            $this->costCenter(1, 'A', $this->withAgrochemicals([$fungicide, $dormex])),
+            $this->costCenter(2, 'B', $this->withAgrochemicals([$fungicide], [], ['kg' => ['total' => 150000.0, 'per_ha' => 15000.0]])),
+        ], '¿qué falta?');
+        $missing = $swapped['consulta']['productos_segun_cuartel_de_referencia']['cuartel_de_mayor_kg_ha']['productos_que_usaron_otros_cuarteles_y_este_no'];
+
+        $this->assertSame([['producto' => 'Dormex', 'tipo' => 'agroquímico', 'usado_en' => ['A']]], $missing);
+    }
+
+    public function test_product_detail_ignores_the_relevance_filter_and_links_the_application_to_harvest(): void
+    {
+        $dormex = ['product_id' => 20, 'producto' => 'Dormex', 'dosis_ha' => 1.5, 'unidad' => 'LT', 'n_aplicaciones' => 1];
+        $harvest = ['cosecha' => ['n_guias' => 5, 'primera_guia' => '2026-11-25', 'ultima_guia' => '2026-12-10', 'dias' => 16, 'fecha_media' => '2026-12-01']];
+
+        $a = $this->costCenter(1, 'A', $this->withAgrochemicals([$dormex], [$this->order(20, 7, '2026-08-01', 1.5)], $harvest));
+        $b = $this->costCenter(2, 'B', $harvest);
+
+        $findings = CostCenterFindings::build([$a, $b], 'Analiza la incidencia de Dormex en el calibre', ['names' => ['dormex', 'cianamida 500 sl'], 'terms' => ['dormex']]);
+        $detail = $findings['consulta']['detalle_producto_por_cuartel'];
+
+        $this->assertSame(['dormex'], $findings['consulta']['productos_mencionados']);
+        $this->assertTrue($detail['A']['aplicado']);
+        $this->assertSame(1, $detail['A']['aplicaciones']);
+        $this->assertSame('2026-08-01', $detail['A']['primera_aplicacion']);
+        $this->assertSame(122, $detail['A']['dias_primera_aplicacion_a_cosecha_media']);
+        $this->assertSame('1.5 LT/ha', $detail['A']['dosis_planificada_promedio']);
+        $this->assertFalse($detail['B']['aplicado']);
+        $this->assertSame(50.0, $detail['B']['pct_2j_o_mayor']);
+    }
+
+    public function test_product_detail_warns_when_no_compared_cost_center_used_the_product(): void
+    {
+        $findings = CostCenterFindings::build(
+            [$this->costCenter(1, 'A'), $this->costCenter(2, 'B')],
+            'Analiza Dormex',
+            ['names' => ['dormex'], 'terms' => ['dormex']]
+        );
+
+        $this->assertArrayHasKey('aviso', $findings['consulta']['detalle_producto_por_cuartel']);
+    }
+
+    public function test_without_a_question_no_query_data_is_added(): void
+    {
+        $findings = CostCenterFindings::build([$this->costCenter(1, 'A'), $this->costCenter(2, 'B')]);
+
+        $this->assertArrayNotHasKey('consulta', $findings);
+        $this->assertArrayNotHasKey('presencia', $findings);
+    }
 }

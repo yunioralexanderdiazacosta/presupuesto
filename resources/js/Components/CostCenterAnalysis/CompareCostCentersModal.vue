@@ -207,6 +207,8 @@ const onlyDifferences = ref(false);
 const aiLoading = ref(false);
 const aiResult = ref(null);
 const showAiData = ref(false);
+const question = ref('');
+const showAllPresence = ref(false);
 const selectedCalibres = ref(new Set());
 
 function collectKeys(nodes, maxDepth, out = new Set()) {
@@ -234,6 +236,8 @@ watch(() => props.costCenters, () => {
     selectedCalibres.value = new Set();
     aiResult.value = null;
     showAiData.value = false;
+    question.value = '';
+    showAllPresence.value = false;
 }, { immediate: true });
 
 // ── Calibres agrupados: el usuario marca varios y se suman ──
@@ -261,17 +265,37 @@ function flatten(nodes, out) {
 // ── Análisis con IA ──
 const confidenceClass = { alta: 'bg-success', media: 'bg-warning text-dark', baja: 'bg-secondary' };
 
+const suggestedQuestions = [
+    '¿Qué agroquímicos no están en el cuartel de mayor kg/ha?',
+    'Analiza la incidencia de Dormex en el calibre',
+    '¿Qué productos usó solo el cuartel con mayor calibre?',
+];
+
+// Con pregunta se muestran solo los productos que no usan todos los cuarteles, salvo que se pidan todos
+const presenceRows = computed(() => {
+    const rows = aiResult.value?.presencia?.productos ?? [];
+    return showAllPresence.value ? rows : rows.filter(r => !r.en_todos);
+});
+
+function askSuggested(text) {
+    question.value = text;
+    analyzeWithAi();
+}
+
 async function analyzeWithAi() {
     aiLoading.value = true;
     try {
+        const text = question.value.trim();
         const res = await axios.post(route('cost-center-analysis.ai-analysis'), {
             ids: props.costCenters.map(c => c.id),
+            ...(text ? { question: text } : {}),
         });
         aiResult.value = res.data;
+        showAllPresence.value = false;
     } catch (e) {
         const message = e.response?.status === 429
             ? 'Has pedido varios análisis seguidos. Espera un minuto e intenta de nuevo.'
-            : e.response?.data?.message || 'No se pudo generar el análisis con IA';
+            : e.response?.data?.errors?.question?.[0] || e.response?.data?.message || 'No se pudo generar el análisis con IA';
         Swal.fire('Error', message, 'error');
     } finally {
         aiLoading.value = false;
@@ -498,8 +522,36 @@ function rowClass(row) {
                         >
                             <span v-if="aiLoading" class="fas fa-spinner fa-spin me-1"></span>
                             <span v-else class="fas fa-robot me-1"></span>
-                            {{ aiLoading ? 'Analizando...' : (aiResult ? 'Analizar de nuevo con IA' : 'Analizar con IA') }}
+                            {{ aiLoading ? 'Analizando...' : (question.trim() ? 'Preguntar a la IA' : (aiResult ? 'Analizar de nuevo con IA' : 'Analizar con IA')) }}
                         </button>
+                    </div>
+
+                    <!-- Pregunta opcional para la IA -->
+                    <div class="mb-3">
+                        <div class="input-group input-group-sm">
+                            <span class="input-group-text bg-white"><i class="fas fa-comment-dots text-primary"></i></span>
+                            <input
+                                v-model="question"
+                                type="text"
+                                maxlength="300"
+                                class="form-control"
+                                placeholder="Pregunta algo sobre estos cuarteles (opcional). Si la dejas vacía, se hace el análisis general."
+                                :disabled="aiLoading"
+                                @keydown.enter.prevent="!aiLoading && analyzeWithAi()"
+                            />
+                        </div>
+                        <div class="d-flex flex-wrap align-items-center gap-1 mt-1">
+                            <span class="small text-muted me-1">Sugeridas:</span>
+                            <button
+                                v-for="q in suggestedQuestions"
+                                :key="q"
+                                type="button"
+                                class="btn btn-falcon-default btn-sm py-0 px-2"
+                                style="font-size: 0.75rem;"
+                                :disabled="aiLoading"
+                                @click="askSuggested(q)"
+                            >{{ q }}</button>
+                        </div>
                     </div>
 
                     <!-- Resultado del análisis con IA -->
@@ -509,6 +561,10 @@ function rowClass(row) {
                             <span class="badge bg-light text-dark border fw-normal">Son hipótesis, no conclusiones</span>
                         </div>
                         <div class="card-body py-2">
+                            <div v-if="aiResult.analysis.respuesta" class="alert alert-primary py-2 mb-2">
+                                <div class="small fw-semibold mb-1"><i class="fas fa-comment-dots me-1"></i>Respuesta</div>
+                                {{ aiResult.analysis.respuesta }}
+                            </div>
                             <p v-if="aiResult.analysis.resumen" class="mb-2 fw-semibold">{{ aiResult.analysis.resumen }}</p>
 
                             <div v-for="(h, i) in aiResult.analysis.hallazgos" :key="i" class="finding p-2 mb-2">
@@ -526,6 +582,45 @@ function rowClass(row) {
                                 <div v-if="h.dato_faltante" class="small text-muted fst-italic">
                                     <i class="fas fa-search me-1"></i>Para confirmarlo faltaría: {{ h.dato_faltante }}
                                 </div>
+                            </div>
+
+                            <div v-if="aiResult.presencia?.productos?.length" class="mb-2">
+                                <div class="d-flex align-items-center justify-content-between mb-1">
+                                    <span class="small fw-semibold"><i class="fas fa-vial me-1"></i>Agroquímicos y fertilizantes por cuartel <span class="text-muted fw-normal">(cálculo exacto del sistema)</span></span>
+                                    <div class="form-check form-switch mb-0">
+                                        <input id="presence-all" v-model="showAllPresence" type="checkbox" class="form-check-input" />
+                                        <label for="presence-all" class="form-check-label small">Mostrar también los que usan todos</label>
+                                    </div>
+                                </div>
+                                <div class="table-responsive border rounded" style="max-height: 260px; overflow-y: auto;">
+                                    <table class="table table-sm table-striped align-middle mb-0 small">
+                                        <thead class="table-light sticky-top">
+                                            <tr>
+                                                <th>Producto</th>
+                                                <th>Tipo</th>
+                                                <th v-for="label in aiResult.presencia.cuarteles" :key="label" class="text-center">
+                                                    {{ label }}
+                                                    <i v-if="label === aiResult.presencia.referencias.mayor_kg_ha" class="fas fa-star text-warning ms-1" title="Mayor kg/ha"></i>
+                                                    <i v-if="label === aiResult.presencia.referencias.mayor_pct_2j_o_mayor" class="fas fa-gem text-info ms-1" title="Mayor % de calibre 2J o mayor"></i>
+                                                </th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr v-for="row in presenceRows" :key="row.tipo + row.producto">
+                                                <td class="text-capitalize">{{ row.producto }}</td>
+                                                <td class="text-muted">{{ row.tipo }}</td>
+                                                <td v-for="label in aiResult.presencia.cuarteles" :key="label" class="text-center">
+                                                    <span v-if="row.valores[label] > 0" class="text-success"><i class="fas fa-check fa-xs me-1"></i>{{ row.valores[label] }}</span>
+                                                    <span v-else class="text-danger fw-bold">—</span>
+                                                </td>
+                                            </tr>
+                                            <tr v-if="!presenceRows.length">
+                                                <td :colspan="2 + aiResult.presencia.cuarteles.length" class="text-center text-muted py-2">Todos los cuarteles usaron los mismos productos.</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                                <small class="text-muted"><i class="fas fa-star text-warning"></i> mayor kg/ha · <i class="fas fa-gem text-info"></i> mayor % de calibre 2J o mayor · el número es la cantidad de aplicaciones.</small>
                             </div>
 
                             <div v-if="aiResult.analysis.advertencias.length" class="alert alert-warning py-2 small mb-2">
@@ -550,7 +645,7 @@ function rowClass(row) {
                             </ul>
 
                             <small class="text-muted d-block mt-2">
-                                Los números los calcula el sistema; la IA solo los interpreta. Se envían únicamente datos agregados de producción y costos de los cuarteles seleccionados (sin proveedores ni facturas).
+                                Los números los calcula el sistema; la IA solo los interpreta. Se envían únicamente datos agregados de producción y costos de los cuarteles seleccionados (sin proveedores ni facturas), y el texto de tu pregunta si la escribes.
                             </small>
                         </div>
                     </div>

@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use Illuminate\Support\Str;
+
 /**
  * Detecta, con reglas fijas, las diferencias relevantes entre cuarteles comparados
  * (rendimiento, calibre, costos, productos y ficha de la plantación).
@@ -31,6 +33,9 @@ class CostCenterFindings
     /** Máximo de aplicaciones detalladas por producto y cuartel que se entregan a la IA */
     private const MAX_APPLICATIONS = 10;
 
+    /** Máximo de productos por lista de presencia que se entregan a la IA */
+    private const MAX_PRESENCE = 40;
+
     /** Máximo de productos cuyo programa de aplicación se compara */
     private const MAX_APPLICATION_PRODUCTS = 15;
 
@@ -42,17 +47,37 @@ class CostCenterFindings
 
     /**
      * @param  array<int, array>  $costCenters
-     * @return array{cuarteles: array, diferencias: array, alertas_datos: array}
+     * @param  array{names?: string[], terms?: string[]}  $focus  productos que menciona la pregunta (ver CostCenterQuestionProducts)
+     * @return array{cuarteles: array, diferencias: array, alertas_datos: array, consulta?: array, presencia?: array}
      */
-    public static function build(array $costCenters): array
+    public static function build(array $costCenters, ?string $question = null, array $focus = []): array
     {
         $profiles = self::profiles($costCenters);
 
-        return [
+        $result = [
             'cuarteles' => array_map(fn($p) => $p['resumen'], $profiles),
             'diferencias' => self::differences($profiles),
             'alertas_datos' => self::alerts($profiles),
         ];
+
+        // Con pregunta se agrega lo necesario para responderla, sin pasar por el filtro de relevancia
+        if ($question !== null && trim($question) !== '') {
+            $presence = self::presence($profiles);
+            $result['consulta'] = [
+                'productos_mencionados' => $focus['terms'] ?? [],
+                'detalle_producto_por_cuartel' => self::productFocus($profiles, $focus['names'] ?? []),
+                'productos_segun_cuartel_de_referencia' => self::presenceReferences($profiles, $presence),
+            ];
+            $result['presencia'] = $presence;
+        }
+
+        return $result;
+    }
+
+    /** Minúsculas, sin tildes y con espacios simples, para comparar nombres de productos */
+    public static function normalize(string $value): string
+    {
+        return trim(preg_replace('/\s+/', ' ', Str::ascii(mb_strtolower($value))));
     }
 
     /**
@@ -557,6 +582,173 @@ class CostCenterFindings
         usort($entries, fn($a, $b) => $b['diferencia_abs'] <=> $a['diferencia_abs']);
 
         return array_slice($entries, 0, $limit);
+    }
+
+    /**
+     * Detalle completo de los productos consultados en cada cuartel, junto a su rendimiento y calibre,
+     * para poder relacionarlos. Un mismo producto puede venir con varios nombres e ids.
+     */
+    private static function productFocus(array $profiles, array $names): array
+    {
+        if (!$names) {
+            return [];
+        }
+
+        $wanted = array_flip($names);
+        $found = false;
+        $out = [];
+
+        foreach ($profiles as $p) {
+            $ids = [];
+            foreach ($p['names'] as $id => $name) {
+                if ($name !== null && isset($wanted[self::normalize((string) $name)])) {
+                    $ids[] = (string) $id;
+                }
+            }
+            $costHa = 0.0;
+            $displayNames = [];
+            foreach ($p['products'] as $product) {
+                if (isset($wanted[self::normalize((string) $product['nombre'])])) {
+                    $costHa += $product['costo_ha'];
+                    $displayNames[] = $product['nombre'];
+                    if ($product['product_id'] !== null) {
+                        $ids[] = (string) $product['product_id'];
+                    }
+                }
+            }
+
+            $applications = [];
+            foreach (array_unique($ids) as $id) {
+                $applications = array_merge($applications, $p['applications'][$id] ?? []);
+                $displayNames[] = $p['names'][$id] ?? null;
+            }
+
+            $harvest = $p['resumen']['cosecha_segun_guias']['fecha_media'] ?? null;
+            $block = [
+                'kg_ha' => round($p['kg_ha']),
+                'pct_2j_o_mayor' => $p['pct_2j'],
+                'calibre_pct' => $p['calibre'],
+                'fecha_media_cosecha' => $harvest,
+                'aplicado' => $applications !== [] || $costHa > 0,
+            ];
+
+            if ($block['aplicado']) {
+                $found = true;
+                $dates = array_values(array_filter(array_column($applications, 'fecha')));
+                $first = $dates ? min($dates) : null;
+                $last = $dates ? max($dates) : null;
+                $units = array_unique(array_column($applications, 'unidad_dosis'));
+                $doses = array_filter(array_column($applications, 'dosis_planificada'), fn($v) => $v !== null);
+                $wettings = array_filter(array_column($applications, 'mojamiento_real_l_ha'), fn($v) => $v !== null);
+                $daysTo = fn(?string $date) => $date && $harvest ? (int) round((strtotime($harvest) - strtotime($date)) / 86400) : null;
+
+                $block += [
+                    'nombres_registrados' => array_values(array_unique(array_filter($displayNames))),
+                    'aplicaciones' => count(array_unique(array_map(fn($a) => $a['tipo'] . $a['orden'], $applications))),
+                    'primera_aplicacion' => $first,
+                    'ultima_aplicacion' => $last,
+                    'dias_primera_aplicacion_a_cosecha_media' => $daysTo($first),
+                    'dias_ultima_aplicacion_a_cosecha_media' => $daysTo($last),
+                    'dosis_planificada_promedio' => count($units) === 1 && $doses ? round(array_sum($doses) / count($doses), 4) . ' ' . reset($units) : null,
+                    'mojamiento_real_promedio_l_ha' => $wettings ? round(array_sum($wettings) / count($wettings)) : null,
+                    'costo_ha' => round($costHa),
+                    'detalle_aplicaciones' => array_slice($applications, 0, self::MAX_APPLICATIONS),
+                ];
+            }
+
+            $out[$p['label']] = $block;
+        }
+
+        // Ningún cuartel comparado usó el producto: se informa para que la IA no invente datos
+        return $found ? $out : ['aviso' => 'El producto consultado no se aplicó ni registra costos en ninguno de los cuarteles comparados.'];
+    }
+
+    /**
+     * Agroquímicos y fertilizantes usados por cada cuartel, con su número de aplicaciones (0 si no se usó).
+     * Es un cálculo exacto: sirve para saber qué productos tiene o le faltan a cada cuartel.
+     *
+     * @return array{cuarteles: string[], referencias: array, productos: array}
+     */
+    private static function presence(array $profiles): array
+    {
+        $labels = array_column($profiles, 'label');
+        $rows = [];
+
+        foreach ($profiles as $p) {
+            foreach (['agroquimicos' => 'agroquímico', 'fertilizantes' => 'fertilizante'] as $field => $type) {
+                foreach ($p['cc'][$field] ?? [] as $sub) {
+                    foreach ($sub['productos'] ?? [] as $product) {
+                        $name = trim((string) ($product['producto'] ?? ''));
+                        if ($name === '') {
+                            continue;
+                        }
+                        $key = $type . '|' . self::normalize($name);
+                        $rows[$key] ??= ['producto' => $name, 'tipo' => $type, 'valores' => array_fill_keys($labels, 0)];
+                        $rows[$key]['valores'][$p['label']] += max(1, (int) ($product['n_aplicaciones'] ?? 0));
+                    }
+                }
+            }
+        }
+
+        $products = array_map(function ($row) {
+            $row['en_todos'] = !in_array(0, $row['valores'], true);
+
+            return $row;
+        }, array_values($rows));
+
+        // Primero lo que no tienen todos los cuarteles
+        usort($products, fn($a, $b) => [$a['en_todos'], $a['tipo'], $a['producto']] <=> [$b['en_todos'], $b['tipo'], $b['producto']]);
+
+        $kg = array_filter(array_combine($labels, array_column($profiles, 'kg_ha')), fn($v) => $v > 0);
+        $caliber = array_filter(array_combine($labels, array_column($profiles, 'pct_2j')), fn($v) => $v !== null);
+
+        return [
+            'cuarteles' => $labels,
+            'referencias' => [
+                'mayor_kg_ha' => $kg ? array_search(max($kg), $kg) : null,
+                'mayor_pct_2j_o_mayor' => $caliber ? array_search(max($caliber), $caliber) : null,
+            ],
+            'productos' => $products,
+        ];
+    }
+
+    /** Qué productos usó solo el cuartel de referencia y cuáles usaron los demás pero no él */
+    private static function presenceReferences(array $profiles, array $presence): array
+    {
+        $out = [];
+        $kgHa = array_combine(array_column($profiles, 'label'), array_column($profiles, 'kg_ha'));
+        $pct2j = array_combine(array_column($profiles, 'label'), array_column($profiles, 'pct_2j'));
+
+        foreach ([
+            'mayor_kg_ha' => ['cuartel_de_mayor_kg_ha', $kgHa, 'kg_ha'],
+            'mayor_pct_2j_o_mayor' => ['cuartel_de_mayor_porcentaje_2j_o_mayor', $pct2j, 'pct_2j_o_mayor'],
+        ] as $key => [$title, $metric, $metricName]) {
+            $reference = $presence['referencias'][$key] ?? null;
+            if ($reference === null) {
+                continue;
+            }
+
+            $onlyReference = $missingInReference = [];
+            foreach ($presence['productos'] as $row) {
+                $inReference = $row['valores'][$reference] > 0;
+                $others = array_keys(array_filter($row['valores'], fn($n, $label) => $label !== $reference && $n > 0, ARRAY_FILTER_USE_BOTH));
+
+                if ($inReference && !$others) {
+                    $onlyReference[] = $row['producto'] . ' (' . $row['tipo'] . ')';
+                } elseif (!$inReference && $others) {
+                    $missingInReference[] = ['producto' => $row['producto'], 'tipo' => $row['tipo'], 'usado_en' => $others];
+                }
+            }
+
+            $out[$title] = [
+                'cuartel' => $reference,
+                $metricName => $metric[$reference],
+                'productos_que_usaron_otros_cuarteles_y_este_no' => array_slice($missingInReference, 0, self::MAX_PRESENCE),
+                'productos_que_solo_uso_este_cuartel' => array_slice($onlyReference, 0, self::MAX_PRESENCE),
+            ];
+        }
+
+        return $out;
     }
 
     private static function alerts(array $profiles): array

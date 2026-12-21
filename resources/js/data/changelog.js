@@ -8,6 +8,16 @@
 export const changelog = [
   {
     fecha: '2026-12-21',
+    titulo: 'Análisis Comparativo de Cuarteles — Preguntas a la IA',
+    items: [
+      'En la comparación de cuarteles puedes escribirle una pregunta a la IA, por ejemplo "analiza la incidencia de Dormex en el calibre", o usar las preguntas sugeridas.',
+      'La respuesta aparece primero y directa. Para preguntas sobre un producto, se revisan todas sus aplicaciones (fechas, dosis, mojamiento y días hasta la cosecha) junto al rendimiento y calibre de cada cuartel, aunque el producto se haya usado igual en todos.',
+      'Nueva tabla exacta de agroquímicos y fertilizantes por cuartel, que muestra cuáles no usó cada uno; marca el cuartel de mayor kg/ha y el de mayor % de calibre 2J o mayor.',
+      'Si dejas la pregunta vacía, el análisis general funciona como antes.',
+    ]
+  },
+  {
+    fecha: '2026-12-21',
     titulo: 'Dashboard de Salidas — Filtro por sucursal',
     items: [
       'Puedes filtrar el dashboard por una o varias sucursales antes de seleccionar la razón social.',

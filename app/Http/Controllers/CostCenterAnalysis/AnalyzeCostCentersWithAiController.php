@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\CostCenterAnalysis\CompareCostCentersRequest;
 use App\Services\CostCenterAiAnalysisService;
 use App\Services\CostCenterComparisonService;
+use App\Services\CostCenterQuestionProducts;
 use App\Support\CostCenterFindings;
 use Illuminate\Support\Facades\Auth;
 
@@ -14,10 +15,12 @@ class AnalyzeCostCentersWithAiController extends Controller
     public function __invoke(
         CompareCostCentersRequest $request,
         CostCenterComparisonService $comparison,
-        CostCenterAiAnalysisService $ai
+        CostCenterAiAnalysisService $ai,
+        CostCenterQuestionProducts $questionProducts
     ) {
+        $teamId = Auth::user()->team_id;
         $costCenters = $comparison->build(
-            Auth::user()->team_id,
+            $teamId,
             session('season_id'),
             collect($request->validated('ids'))->map(fn($v) => (int) $v)->values()
         );
@@ -26,11 +29,14 @@ class AnalyzeCostCentersWithAiController extends Controller
             return response()->json(['message' => 'Uno o más cuarteles no son válidos para esta temporada.'], 422);
         }
 
-        // Las diferencias se calculan con reglas fijas; la IA solo las interpreta
-        $findings = CostCenterFindings::build(json_decode(json_encode($costCenters), true));
+        $question = trim(preg_replace('/\s+/u', ' ', (string) $request->validated('question', '')));
+        $focus = $question !== '' ? $questionProducts->resolve($question, $teamId) : [];
 
-        // Sin diferencias relevantes no hay nada que explicar, así que no se consulta a la IA
-        if (empty($findings['diferencias'])) {
+        // Las diferencias se calculan con reglas fijas; la IA solo las interpreta
+        $findings = CostCenterFindings::build(json_decode(json_encode($costCenters), true), $question ?: null, $focus);
+
+        // Sin diferencias relevantes y sin pregunta no hay nada que explicar, así que no se consulta a la IA
+        if ($question === '' && empty($findings['diferencias'])) {
             return response()->json([
                 'analysis' => [
                     'resumen' => 'No se detectaron diferencias relevantes entre los cuarteles seleccionados.',
@@ -42,7 +48,7 @@ class AnalyzeCostCentersWithAiController extends Controller
         }
 
         try {
-            $analysis = $ai->analyze($findings);
+            $analysis = $ai->analyze($findings, $question ?: null);
         } catch (\RuntimeException $e) {
             return response()->json(['message' => $e->getMessage()], 502);
         }
@@ -50,6 +56,7 @@ class AnalyzeCostCentersWithAiController extends Controller
         return response()->json([
             'analysis' => $analysis,
             'diferencias' => $findings['diferencias'],
+            'presencia' => $findings['presencia'] ?? null,
         ]);
     }
 }
