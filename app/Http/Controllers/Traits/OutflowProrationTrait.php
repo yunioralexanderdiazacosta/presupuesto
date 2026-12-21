@@ -3,47 +3,45 @@
 namespace App\Http\Controllers\Traits;
 
 /**
- * Lógica de prorrateo de consumos (outflows) por razón social del centro de costo.
+ * Lógica de prorrateo de consumos (outflows) por atributos del centro de costo.
  *
  * La razón social de un consumo se toma del centro de costo asignado en la
  * salida (NO de la factura de origen). Un consumo puede repartirse en varios
- * CC de distintas razones sociales, por eso el monto se prorratea por
- * superficie (hectáreas). Ambos dashboards de salidas usan estos helpers para
- * calcular el "consumido" de forma idéntica.
+ * CC de distintas razones sociales, sucursales o frutales, por eso el monto se
+ * prorratea por superficie (hectáreas).
  */
 trait OutflowProrationTrait
 {
     /**
-     * Indica si un consumo "toca" alguna de las razones sociales filtradas, es
-     * decir, si al menos uno de sus centros de costo pertenece a esa(s) RS.
+     * Indica si un consumo coincide con todos los filtros dimensionales activos.
      * Sin filtro devuelve true (todos los consumos cuentan).
      *
      * Requiere el outflow con costCenters.costCenter cargado.
      */
-    protected function outflowMatchesCompanyReason($outflow, $company_reason_id, $fruit_ids = null): bool
+    protected function outflowMatchesCompanyReason($outflow, $company_reason_id, $fruit_ids = null, $branch_ids = null): bool
     {
-        if (!$company_reason_id && !$fruit_ids) return true;
+        if (!$company_reason_id && !$fruit_ids && !$branch_ids) return true;
         return $outflow->costCenters->contains(
-            fn($occ) => $this->costCenterMatchesFilters($occ->costCenter, $company_reason_id, $fruit_ids)
+            fn($occ) => $this->costCenterMatchesFilters($occ->costCenter, $company_reason_id, $fruit_ids, $branch_ids)
         );
     }
 
     /**
-     * Un centro de costo cumple los filtros activos: razón social Y frutal (cada uno solo si viene informado).
-     * Requiere el costCenter con company_reason_id y fruit_id cargados.
+     * Un centro de costo cumple los filtros activos: razón social, frutal y sucursal.
+     * Requiere el costCenter con company_reason_id, fruit_id y branch_id cargados.
      */
-    protected function costCenterMatchesFilters($costCenter, $company_reason_id, $fruit_ids = null): bool
+    protected function costCenterMatchesFilters($costCenter, $company_reason_id, $fruit_ids = null, $branch_ids = null): bool
     {
         if (!$costCenter) return false;
         if ($company_reason_id && !in_array((int) $costCenter->company_reason_id, (array) $company_reason_id, true)) return false;
         if ($fruit_ids && !in_array((int) $costCenter->fruit_id, (array) $fruit_ids, true)) return false;
+        if ($branch_ids && !in_array((int) $costCenter->branch_id, (array) $branch_ids, true)) return false;
         return true;
     }
 
     /**
      * Calcula el monto de un consumo prorrateado entre sus centros de costo por
-     * superficie (hectáreas). Si se pasa $company_reason_id, devuelve solo la
-     * porción correspondiente a los CC de esa(s) razón(es) social(es).
+     * superficie (hectáreas), considerando solo los que cumplen los filtros.
      *
      * El monto completo (cantidad × precio) es único por consumo; el pivote
      * outflow_cost_center no guarda cantidad por CC, por eso se reparte por
@@ -52,7 +50,7 @@ trait OutflowProrationTrait
      * Requiere el outflow con invoiceProduct, creditDebitNoteItem y
      * costCenters.costCenter cargados.
      */
-    protected function proratedOutflowAmount($outflow, $company_reason_id = null, $fruit_ids = null): float
+    protected function proratedOutflowAmount($outflow, $company_reason_id = null, $fruit_ids = null, $branch_ids = null): float
     {
         // Monto completo del consumo (cantidad × precio unitario)
         $unitPrice = 0.0;
@@ -68,13 +66,13 @@ trait OutflowProrationTrait
 
         // Sin centros de costo: sin filtro aporta completo; con filtro no aporta
         if ($ccs === null || $ccs->isEmpty()) {
-            return ($company_reason_id || $fruit_ids) ? 0.0 : $full;
+            return ($company_reason_id || $fruit_ids || $branch_ids) ? 0.0 : $full;
         }
 
         // CC que corresponden a los filtros activos (razón social y/o frutal), o todos
-        if ($company_reason_id || $fruit_ids) {
+        if ($company_reason_id || $fruit_ids || $branch_ids) {
             $matching = $ccs->filter(
-                fn($occ) => $this->costCenterMatchesFilters($occ->costCenter, $company_reason_id, $fruit_ids)
+                fn($occ) => $this->costCenterMatchesFilters($occ->costCenter, $company_reason_id, $fruit_ids, $branch_ids)
             );
         } else {
             $matching = $ccs;

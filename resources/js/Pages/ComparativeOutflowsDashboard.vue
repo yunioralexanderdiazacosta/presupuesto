@@ -41,7 +41,10 @@ const props = defineProps({
         default: () => []
     },
     companyReasons:         { type: Array,  default: () => [] },
+    companyReasonBranches:  { type: Array,  default: () => [] },
     activeCompanyReasonIds: { type: Array,  default: () => [] },
+    branches:               { type: Array,  default: () => [] },
+    activeBranchIds:        { type: Array,  default: () => [] },
     fruits:                 { type: Array,  default: () => [] },
     activeFruitIds:         { type: Array,  default: () => [] },
 });
@@ -77,13 +80,29 @@ const effectiveComparisonByLevel1 = computed(() => {
     .filter(item => !hasFruitFilter.value || item.budget || item.investment || item.consumed || item.payroll);
 });
 
-// Filtros Razón Social + Frutal (se combinan)
+// Filtros Sucursal + Razón Social + Frutal (se combinan)
+const selectedBranches = ref(props.activeBranchIds ?? []);
 const selectedCompanyReasons = ref(props.activeCompanyReasonIds ?? []);
 const selectedFruits = ref(props.activeFruitIds ?? []);
+const companyReasonOptions = computed(() => {
+    if (!selectedBranches.value.length) return props.companyReasons;
+    const selected = new Set(selectedBranches.value.map(String));
+    const availableReasons = new Set(
+        (props.companyReasonBranches ?? [])
+            .filter(item => selected.has(String(item.branch_id)))
+            .map(item => String(item.company_reason_id))
+    );
+    return (props.companyReasons ?? []).filter(option => availableReasons.has(String(option.value)));
+});
+watch(selectedBranches, () => {
+    const available = new Set(companyReasonOptions.value.map(option => String(option.value)));
+    selectedCompanyReasons.value = selectedCompanyReasons.value.filter(id => available.has(String(id)));
+});
 // Las facturas no tienen frutal: con frutal activo el "Real" solo puede mostrarse como Consumido
 const hasFruitFilter = computed(() => (props.activeFruitIds ?? []).length > 0);
 const applyFilters = () => {
     const params = {};
+    if (selectedBranches.value.length > 0) params.branch_ids = selectedBranches.value;
     if (selectedCompanyReasons.value.length > 0) params.company_reason_ids = selectedCompanyReasons.value;
     if (selectedFruits.value.length > 0) params.fruit_ids = selectedFruits.value;
     router.get(route('comparative.dashboard'), params, { preserveScroll: false });
@@ -96,34 +115,41 @@ const sameIds = (a, b) => {
 };
 // Hay cambios en los selectores que aún no se han aplicado
 const filtersDirty = computed(() =>
-    !sameIds(selectedCompanyReasons.value, props.activeCompanyReasonIds)
+    !sameIds(selectedBranches.value, props.activeBranchIds)
+    || !sameIds(selectedCompanyReasons.value, props.activeCompanyReasonIds)
     || !sameIds(selectedFruits.value, props.activeFruitIds)
 );
 const hasActiveFilters = computed(() =>
-    (props.activeCompanyReasonIds ?? []).length > 0 || (props.activeFruitIds ?? []).length > 0
+    (props.activeBranchIds ?? []).length > 0
+    || (props.activeCompanyReasonIds ?? []).length > 0
+    || (props.activeFruitIds ?? []).length > 0
 );
 const activeFiltersSummary = computed(() => {
     const parts = [];
+    const br = (props.activeBranchIds ?? []).length;
     const rs = (props.activeCompanyReasonIds ?? []).length;
     const fr = (props.activeFruitIds ?? []).length;
+    if (br > 0) parts.push(br === 1 ? '1 sucursal' : `${br} sucursales`);
     if (rs > 0) parts.push(rs === 1 ? '1 razón social' : `${rs} razones sociales`);
     if (fr > 0) parts.push(fr === 1 ? '1 frutal' : `${fr} frutales`);
     return parts.join(' · ');
 });
 const clearFilters = () => {
+    selectedBranches.value = [];
     selectedCompanyReasons.value = [];
     selectedFruits.value = [];
     router.get(route('comparative.dashboard'), {}, { preserveScroll: false });
 };
 
-// Texto del filtro aplicado (frutal · razón social) para mostrarlo en títulos y exportaciones
+// Texto del filtro aplicado para mostrarlo en títulos y exportaciones
 const labelsOf = (options, ids) => (options ?? [])
     .filter(o => (ids ?? []).map(String).includes(String(o.value)))
     .map(o => o.label);
 const summarizeNames = (names, plural) => names.length > 2 ? `${names.length} ${plural}` : names.join(', ');
 const activeFilterLabel = computed(() => [
-    summarizeNames(labelsOf(props.fruits, props.activeFruitIds), 'frutales'),
+    summarizeNames(labelsOf(props.branches, props.activeBranchIds), 'sucursales'),
     summarizeNames(labelsOf(props.companyReasons, props.activeCompanyReasonIds), 'razones sociales'),
+    summarizeNames(labelsOf(props.fruits, props.activeFruitIds), 'frutales'),
 ].filter(Boolean).join(' · '));
 const exportFilename = (base) => {
     const slug = activeFilterLabel.value
@@ -601,8 +627,9 @@ const toggleBarSelection = async (event, datasetIndex, barIndex, month, clickedT
                     const response = await axios.get(route('api.comparative.payroll-monthly-detail'), {
                         params: {
                             month_id: bar.monthId,
-                            ...(selectedCompanyReasons.value.length > 0 ? { company_reason_ids: selectedCompanyReasons.value } : {}),
-                            ...(selectedFruits.value.length > 0 ? { fruit_ids: selectedFruits.value } : {})
+                            ...(props.activeBranchIds.length > 0 ? { branch_ids: props.activeBranchIds } : {}),
+                            ...(props.activeCompanyReasonIds.length > 0 ? { company_reason_ids: props.activeCompanyReasonIds } : {}),
+                            ...(props.activeFruitIds.length > 0 ? { fruit_ids: props.activeFruitIds } : {})
                         }
                     });
                     payrollDetailCache.value = { ...payrollDetailCache.value, [bar.monthId]: response.data };
@@ -611,8 +638,9 @@ const toggleBarSelection = async (event, datasetIndex, barIndex, month, clickedT
                         params: {
                             month_id: bar.monthId,
                             include_investments: includeInvestments.value ? 1 : 0,
-                            ...(selectedCompanyReasons.value.length > 0 ? { company_reason_ids: selectedCompanyReasons.value } : {}),
-                            ...(selectedFruits.value.length > 0 ? { fruit_ids: selectedFruits.value } : {})
+                            ...(props.activeBranchIds.length > 0 ? { branch_ids: props.activeBranchIds } : {}),
+                            ...(props.activeCompanyReasonIds.length > 0 ? { company_reason_ids: props.activeCompanyReasonIds } : {}),
+                            ...(props.activeFruitIds.length > 0 ? { fruit_ids: props.activeFruitIds } : {})
                         }
                     });
                     monthlyDetailCache.value = { ...monthlyDetailCache.value, [bar.monthId]: response.data };
@@ -638,8 +666,9 @@ watch(includeInvestments, async () => {
                     params: {
                         month_id: bar.monthId,
                         include_investments: includeInvestments.value ? 1 : 0,
-                        ...(selectedCompanyReasons.value.length > 0 ? { company_reason_ids: selectedCompanyReasons.value } : {}),
-                        ...(selectedFruits.value.length > 0 ? { fruit_ids: selectedFruits.value } : {})
+                        ...(props.activeBranchIds.length > 0 ? { branch_ids: props.activeBranchIds } : {}),
+                        ...(props.activeCompanyReasonIds.length > 0 ? { company_reason_ids: props.activeCompanyReasonIds } : {}),
+                        ...(props.activeFruitIds.length > 0 ? { fruit_ids: props.activeFruitIds } : {})
                     }
                 });
                 monthlyDetailCache.value = { ...monthlyDetailCache.value, [bar.monthId]: response.data };
@@ -891,8 +920,9 @@ const fetchConsumedByCategory = async () => {
         const response = await axios.get(route('api.comparative.consumed-by-category'), {
             params: {
                 include_investments: includeInvestments.value ? 1 : 0,
-                ...(selectedCompanyReasons.value.length > 0 ? { company_reason_ids: selectedCompanyReasons.value } : {}),
-                ...(selectedFruits.value.length > 0 ? { fruit_ids: selectedFruits.value } : {})
+                ...(props.activeBranchIds.length > 0 ? { branch_ids: props.activeBranchIds } : {}),
+                ...(props.activeCompanyReasonIds.length > 0 ? { company_reason_ids: props.activeCompanyReasonIds } : {}),
+                ...(props.activeFruitIds.length > 0 ? { fruit_ids: props.activeFruitIds } : {})
             }
         });
         consumedCategoryRows.value = response.data.rows || [];
@@ -911,8 +941,8 @@ watch(realSourceMode, (val) => {
     }
 });
 
-// Si cambian inversiones, la razón social o el frutal aplicados, invalidar caché de consumido
-watch([includeInvestments, () => props.activeCompanyReasonIds, () => props.activeFruitIds], () => {
+// Si cambian inversiones o los filtros aplicados, invalidar caché de consumido
+watch([includeInvestments, () => props.activeBranchIds, () => props.activeCompanyReasonIds, () => props.activeFruitIds], () => {
     if (realSourceMode.value === 'consumido') {
         consumedCategoryRows.value = null;
         fetchConsumedByCategory();
@@ -1713,14 +1743,29 @@ function createCumulativeChart() {
                         </div>
                     </div>
                 </div>
-                <!-- Filtros Razón Social + Frutal -->
-                <div class="comparative-filters border rounded-3 bg-body-tertiary p-2 mb-2 mx-1" v-if="companyReasons?.length > 0 || fruits?.length > 0">
+                <!-- Filtros Sucursal + Razón Social + Frutal -->
+                <div class="comparative-filters border rounded-3 bg-body-tertiary p-2 mb-2 mx-1" v-if="branches?.length > 0 || companyReasons?.length > 0 || fruits?.length > 0">
                     <div class="row g-2 align-items-end">
-                        <div v-if="companyReasons?.length > 0" class="col-12 col-md-5">
+                        <div v-if="branches?.length > 0" class="col-12 col-md-3">
+                            <label class="form-label mb-1 small fw-semibold text-muted d-block"><i class="fas fa-code-branch me-1"></i>Sucursal</label>
+                            <Multiselect
+                                v-model="selectedBranches"
+                                :options="branches"
+                                mode="tags"
+                                :searchable="true"
+                                :close-on-select="false"
+                                :hide-selected="false"
+                                placeholder="Todas las sucursales"
+                                no-options-text="Sin opciones"
+                                no-results-text="Sin resultados"
+                                class="filter-multiselect"
+                            />
+                        </div>
+                        <div v-if="companyReasons?.length > 0" class="col-12 col-md-4">
                             <label class="form-label mb-1 small fw-semibold text-muted d-block"><i class="fas fa-building me-1"></i>Razón Social</label>
                             <Multiselect
                                 v-model="selectedCompanyReasons"
-                                :options="companyReasons"
+                                :options="companyReasonOptions"
                                 mode="tags"
                                 :searchable="true"
                                 :close-on-select="false"
@@ -1731,7 +1776,7 @@ function createCumulativeChart() {
                                 class="filter-multiselect"
                             />
                         </div>
-                        <div v-if="fruits?.length > 0" class="col-12 col-md-2">
+                        <div v-if="fruits?.length > 0" class="col-12 col-md-3">
                             <label class="form-label mb-1 small fw-semibold text-muted d-block"><i class="fas fa-apple-whole me-1"></i>Frutal</label>
                             <Multiselect
                                 v-model="selectedFruits"

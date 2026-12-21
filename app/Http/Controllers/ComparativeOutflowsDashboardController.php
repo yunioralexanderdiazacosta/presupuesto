@@ -6,6 +6,7 @@ use App\Models\Season;
 use App\Models\Invoice;
 use App\Models\CreditDebitNote;
 use App\Models\CompanyReason;
+use App\Models\Branch;
 use App\Models\Outflow;
 use App\Models\CostCenter;
 use App\Models\Agrochemical;
@@ -31,6 +32,14 @@ class ComparativeOutflowsDashboardController extends Controller
         $season_id = session('season_id');
         $user = Auth::user();
         $team_id = $user->team_id;
+
+        $branch_ids = collect($request->input('branch_ids', []))
+            ->map(fn($id) => (int) $id)
+            ->filter()
+            ->unique()
+            ->values()
+            ->toArray();
+        $branchIdsFilter = count($branch_ids) > 0 ? $branch_ids : null;
 
         $company_reason_ids = collect($request->input('company_reason_ids', []))
             ->map(fn($id) => (int) $id)
@@ -69,10 +78,10 @@ class ComparativeOutflowsDashboardController extends Controller
         $inversionOperationId = \App\Models\Operation::whereRaw('LOWER(name) LIKE ?', ['%inversion%'])->value('id');
 
         // Calcular una sola vez y reutilizar (evita queries duplicadas)
-        $monthlyComparison = $this->getMonthlyComparison($season_id, $team_id, $months, $company_reason_id, $gastoOperationId, $inversionOperationId, $fruitIdsFilter);
-        $comparisonByLevel1 = $this->getComparisonByLevel1($season_id, $team_id, $company_reason_id, $gastoOperationId, $inversionOperationId, $fruitIdsFilter);
-        $payrollByLevel2    = $this->getPayrollByLevel2($team_id, $season_id, $company_reason_id, $fruitIdsFilter);
-        $payrollByLevel3    = $this->getPayrollByLevel3($team_id, $season_id, $company_reason_id, $fruitIdsFilter);
+        $monthlyComparison = $this->getMonthlyComparison($season_id, $team_id, $months, $company_reason_id, $gastoOperationId, $inversionOperationId, $fruitIdsFilter, $branchIdsFilter);
+        $comparisonByLevel1 = $this->getComparisonByLevel1($season_id, $team_id, $company_reason_id, $gastoOperationId, $inversionOperationId, $fruitIdsFilter, $branchIdsFilter);
+        $payrollByLevel2    = $this->getPayrollByLevel2($team_id, $season_id, $company_reason_id, $fruitIdsFilter, $branchIdsFilter);
+        $payrollByLevel3    = $this->getPayrollByLevel3($team_id, $season_id, $company_reason_id, $fruitIdsFilter, $branchIdsFilter);
 
         // ── Merge payroll en las filas de detailedTable (match exacto por Nivel1+Nivel2+Nivel3) ──
         foreach ($payrollByLevel3 as $payrollRow) {
@@ -120,11 +129,14 @@ class ComparativeOutflowsDashboardController extends Controller
         return Inertia::render('ComparativeOutflowsDashboard', [
             'dollarPrice' => $dollarPrice,
             'isAdmin'     => $user->hasRole('Admin'),
+            'branches'              => $this->getBranches($season_id, $team_id),
+            'activeBranchIds'       => $branch_ids,
             'companyReasons'        => $this->getCompanyReasons($season_id, $team_id),
+            'companyReasonBranches' => $this->getCompanyReasonBranches($season_id, $team_id),
             'activeCompanyReasonIds' => $company_reason_ids,
             'fruits' => $this->getFruits($season_id, $team_id),
             'activeFruitIds' => $fruit_ids,
-            'summary' => $this->getSummaryComparison($season_id, $team_id, $company_reason_id, $gastoOperationId, $inversionOperationId, $fruitIdsFilter),
+            'summary' => $this->getSummaryComparison($season_id, $team_id, $company_reason_id, $gastoOperationId, $inversionOperationId, $fruitIdsFilter, $branchIdsFilter),
             'monthlyComparison' => $monthlyComparison,
             'cumulativeComparison' => $this->buildCumulativeFromMonthly($monthlyComparison, $months, (bool) $fruitIdsFilter),
             'comparisonByLevel1' => $comparisonByLevel1,
@@ -132,10 +144,10 @@ class ComparativeOutflowsDashboardController extends Controller
             'detailedTable' => $comparisonByLevel1,
             'months' => $months,
             'seasonStartMonth' => $startMonthId,
-            'payrollSummary'   => $this->getPayrollSummary($team_id, $season_id, $company_reason_id, $fruitIdsFilter),
-            'payrollMonthly'   => $this->getPayrollMonthly($team_id, $season_id, $months, $company_reason_id, $fruitIdsFilter),
+            'payrollSummary'   => $this->getPayrollSummary($team_id, $season_id, $company_reason_id, $fruitIdsFilter, $branchIdsFilter),
+            'payrollMonthly'   => $this->getPayrollMonthly($team_id, $season_id, $months, $company_reason_id, $fruitIdsFilter, $branchIdsFilter),
             'payrollByLevel2'  => $payrollByLevel2,
-            'comparisonByLevel1Monthly' => $this->getComparisonByLevel1Monthly($season_id, $team_id, $company_reason_id, $months, $gastoOperationId, $inversionOperationId, $fruitIdsFilter),
+            'comparisonByLevel1Monthly' => $this->getComparisonByLevel1Monthly($season_id, $team_id, $company_reason_id, $months, $gastoOperationId, $inversionOperationId, $fruitIdsFilter, $branchIdsFilter),
         ]);
     }
 
@@ -166,13 +178,27 @@ class ComparativeOutflowsDashboardController extends Controller
     /**
      * Retorna las razones sociales disponibles (de facturas y centros de costo).
      */
-    private function getCompanyReasons($season_id, $team_id): array
+    private function getBranches($season_id, $team_id): array
+    {
+        return Branch::where('team_id', $team_id)
+            ->where('season_id', $season_id)
+            ->orderBy('name')
+            ->get(['id', 'name'])
+            ->map(fn($branch) => ['value' => $branch->id, 'label' => $branch->name])
+            ->toArray();
+    }
+
+    private function getCompanyReasons($season_id, $team_id, $branch_ids = null): array
     {
         $fromInvoices = CompanyReason::whereIn(
             'id',
             Invoice::where('season_id', $season_id)
                 ->where('team_id', $team_id)
                 ->whereNotNull('company_reason_id')
+                ->when($branch_ids, fn($q) => $q->whereHas(
+                    'invoiceProducts',
+                    fn($products) => $products->whereIn('branch_id', $branch_ids)
+                ))
                 ->pluck('company_reason_id')
         )->get(['id', 'name']);
 
@@ -180,6 +206,7 @@ class ComparativeOutflowsDashboardController extends Controller
             'id',
             CostCenter::where('season_id', $season_id)
                 ->whereNotNull('company_reason_id')
+                ->when($branch_ids, fn($q) => $q->whereIn('branch_id', $branch_ids))
                 ->pluck('company_reason_id')
         )->get(['id', 'name']);
 
@@ -188,6 +215,36 @@ class ComparativeOutflowsDashboardController extends Controller
             ->sortBy('name')
             ->values()
             ->map(fn($cr) => ['value' => $cr->id, 'label' => $cr->name])
+            ->toArray();
+    }
+
+    private function getCompanyReasonBranches($season_id, $team_id): array
+    {
+        $fromInvoices = DB::table('invoices as i')
+            ->join('invoice_products as ip', 'i.id', '=', 'ip.invoice_id')
+            ->where('i.team_id', $team_id)
+            ->where('i.season_id', $season_id)
+            ->whereNotNull('i.company_reason_id')
+            ->whereNotNull('ip.branch_id')
+            ->select('i.company_reason_id', 'ip.branch_id')
+            ->get();
+
+        $fromCostCenters = DB::table('cost_centers as cc')
+            ->join('seasons as s', 'cc.season_id', '=', 's.id')
+            ->where('cc.season_id', $season_id)
+            ->where('s.team_id', $team_id)
+            ->whereNotNull('cc.company_reason_id')
+            ->whereNotNull('cc.branch_id')
+            ->select('cc.company_reason_id', 'cc.branch_id')
+            ->get();
+
+        return $fromInvoices->merge($fromCostCenters)
+            ->map(fn($row) => [
+                'company_reason_id' => (int) $row->company_reason_id,
+                'branch_id' => (int) $row->branch_id,
+            ])
+            ->unique(fn($row) => $row['company_reason_id'] . '-' . $row['branch_id'])
+            ->values()
             ->toArray();
     }
 
@@ -214,7 +271,7 @@ class ComparativeOutflowsDashboardController extends Controller
      * cuando hay filtro: company_reason_id = $id  OR  company_reason_id IS NULL
      * cuando no hay filtro: todos.
      */
-    private function getFilteredCostCenterIds($season_id, $team_id, $company_reason_id)
+    private function getFilteredCostCenterIds($season_id, $team_id, $company_reason_id, $branch_ids = null)
     {
         return CostCenter::where('season_id', $season_id)
             ->whereHas('season.team', function ($q) use ($team_id) {
@@ -226,22 +283,34 @@ class ComparativeOutflowsDashboardController extends Controller
                       ->orWhereNull('company_reason_id');
                 });
             })
+            ->when($branch_ids, fn($q) => $q->whereIn('branch_id', $branch_ids))
             ->pluck('id');
+    }
+
+    private function applyNoteBranchFilter($query, array $branchIds)
+    {
+        return $query->where(function ($notes) use ($branchIds) {
+            $notes->whereIn('cdni.branch_id', $branchIds)
+                ->orWhere(function ($fallback) use ($branchIds) {
+                    $fallback->whereNull('cdni.branch_id')
+                        ->whereIn('source_ip.branch_id', $branchIds);
+                });
+        });
     }
 
     /**
      * Resumen comparativo general
      */
-    private function getSummaryComparison($season_id, $team_id, $company_reason_id = null, $gastoOperationId = null, $inversionOperationId = null, $fruitIds = null)
+    private function getSummaryComparison($season_id, $team_id, $company_reason_id = null, $gastoOperationId = null, $inversionOperationId = null, $fruitIds = null, $branchIds = null)
     {
         try {
             // Total Presupuestado (solo productos con operación "Gasto") - usa getBudgetTotalsByLevel12
             // para respetar el filtro de razón social (CCs con company_reason_id = $filter OR IS NULL)
-            $budgetTotal = (float) $this->getBudgetTotalsByLevel12($season_id, $team_id, $company_reason_id, false, $gastoOperationId ? [$gastoOperationId] : null, $fruitIds)->sum('total_amount');
+            $budgetTotal = (float) $this->getBudgetTotalsByLevel12($season_id, $team_id, $company_reason_id, false, $gastoOperationId ? [$gastoOperationId] : null, $fruitIds, $branchIds)->sum('total_amount');
 
             // Total Inversiones: mismos módulos de presupuesto pero filtrados por operación "Inversión"
             // (antes se calculaba con el módulo Investment, que no tenía relación con los productos reales)
-            $totalInvestments = (float) $this->getBudgetTotalsByLevel12($season_id, $team_id, $company_reason_id, false, $inversionOperationId ? [$inversionOperationId] : null, $fruitIds)->sum('total_amount');
+            $totalInvestments = (float) $this->getBudgetTotalsByLevel12($season_id, $team_id, $company_reason_id, false, $inversionOperationId ? [$inversionOperationId] : null, $fruitIds, $branchIds)->sum('total_amount');
 
             // Total General = Total Neto + Inversiones
             $budgetTotalWithInvestments = $budgetTotal + $totalInvestments;
@@ -262,11 +331,13 @@ class ComparativeOutflowsDashboardController extends Controller
                     ->join('invoice_products as ip', 'i.id', '=', 'ip.invoice_id')
                     ->where('i.team_id', $team_id)
                     ->where('i.season_id', $season_id)
+                    ->when($branchIds, fn($q) => $q->whereIn('ip.branch_id', $branchIds))
             )->sum(DB::raw('ip.unit_price * ip.amount')) ?? 0);
 
             // Notas de crédito (se restan) — filtro por razón social de la factura asociada
             $creditNotesTotal = $fruitIds ? 0.0 : (float) (DB::table('credit_debit_notes as cdn')
                 ->join('credit_debit_note_items as cdni', 'cdn.id', '=', 'cdni.credit_debit_note_id')
+                ->leftJoin('invoice_products as source_ip', 'cdni.invoice_product_id', '=', 'source_ip.id')
                 ->leftJoin('invoices as i', 'cdn.invoice_id', '=', 'i.id')
                 ->where('cdn.team_id', $team_id)
                 ->where('cdn.season_id', $season_id)
@@ -278,11 +349,13 @@ class ComparativeOutflowsDashboardController extends Controller
                           ->orWhereNull('i.company_reason_id');
                     });
                 })
+                ->when($branchIds, fn($q) => $this->applyNoteBranchFilter($q, $branchIds))
                 ->sum(DB::raw('cdni.unit_price * cdni.quantity')) ?? 0);
 
             // Notas de débito (se suman)
             $debitNotesTotal = $fruitIds ? 0.0 : (float) (DB::table('credit_debit_notes as cdn')
                 ->join('credit_debit_note_items as cdni', 'cdn.id', '=', 'cdni.credit_debit_note_id')
+                ->leftJoin('invoice_products as source_ip', 'cdni.invoice_product_id', '=', 'source_ip.id')
                 ->leftJoin('invoices as i', 'cdn.invoice_id', '=', 'i.id')
                 ->where('cdn.team_id', $team_id)
                 ->where('cdn.season_id', $season_id)
@@ -294,6 +367,7 @@ class ComparativeOutflowsDashboardController extends Controller
                           ->orWhereNull('i.company_reason_id');
                     });
                 })
+                ->when($branchIds, fn($q) => $this->applyNoteBranchFilter($q, $branchIds))
                 ->sum(DB::raw('cdni.unit_price * cdni.quantity')) ?? 0);
 
             $notesTotal = $debitNotesTotal - $creditNotesTotal;
@@ -308,7 +382,7 @@ class ComparativeOutflowsDashboardController extends Controller
                 ->with([
                     'invoiceProduct:id,unit_price',
                     'creditDebitNoteItem:id,unit_price',
-                    'costCenters.costCenter:id,company_reason_id,fruit_id,surface',
+                    'costCenters.costCenter:id,company_reason_id,fruit_id,branch_id,surface',
                     'operation:id,name',
                 ])
                 ->get();
@@ -316,8 +390,8 @@ class ComparativeOutflowsDashboardController extends Controller
             $consumedTotalWithInvestments = 0.0;
             $consumedInvestmentsTotal = 0.0;
             foreach ($consumedOutflows as $outflow) {
-                if (!$this->outflowMatchesCompanyReason($outflow, $company_reason_id, $fruitIds)) continue;
-                $amount = $this->proratedOutflowAmount($outflow, $company_reason_id, $fruitIds);
+                if (!$this->outflowMatchesCompanyReason($outflow, $company_reason_id, $fruitIds, $branchIds)) continue;
+                $amount = $this->proratedOutflowAmount($outflow, $company_reason_id, $fruitIds, $branchIds);
                 if ($amount == 0.0) continue;
 
                 $consumedTotalWithInvestments += $amount;
@@ -348,6 +422,7 @@ class ComparativeOutflowsDashboardController extends Controller
                     });
                 })
                 ->when($fruitIds, fn ($q) => $q->whereIn('fruit_id', $fruitIds))
+                ->when($branchIds, fn ($q) => $q->whereIn('branch_id', $branchIds))
                 ->sum('surface');
 
             return [
@@ -396,7 +471,7 @@ class ComparativeOutflowsDashboardController extends Controller
      * Comparación mensual (no acumulada)
      * Usa EXACTAMENTE los mismos métodos que TechnicalPanelController
      */
-    private function getMonthlyComparison($season_id, $team_id, $months, $company_reason_id = null, $gastoOperationId = null, $inversionOperationId = null, $fruitIds = null)
+    private function getMonthlyComparison($season_id, $team_id, $months, $company_reason_id = null, $gastoOperationId = null, $inversionOperationId = null, $fruitIds = null, $branchIds = null)
     {
         try {
             // Usar la misma lógica que TechnicalPanelController
@@ -417,6 +492,7 @@ class ComparativeOutflowsDashboardController extends Controller
                     });
                 })
                 ->when($fruitIds, fn ($q) => $q->whereIn('fruit_id', $fruitIds))
+                ->when($branchIds, fn ($q) => $q->whereIn('branch_id', $branchIds))
                 ->get();
             $costCentersId = $costCenters->pluck('id');
 
@@ -457,10 +533,10 @@ class ComparativeOutflowsDashboardController extends Controller
 
             // IMPORTANTE: Agregar Administración y Gral Campo (estaban faltando!)
             // Se prorratean por superficie según razón social activa
-            $monthsAdministration = $this->getMonthsAdministration($team_id, $company_reason_id, $gastoOpIds, $fruitIds);
-            $monthsFields = $this->getMonthsFields($team_id, $company_reason_id, $gastoOpIds, $fruitIds);
-            $monthsAdministrationInv = $this->getMonthsAdministration($team_id, $company_reason_id, $inversionOpIds, $fruitIds);
-            $monthsFieldsInv = $this->getMonthsFields($team_id, $company_reason_id, $inversionOpIds, $fruitIds);
+            $monthsAdministration = $this->getMonthsAdministration($team_id, $company_reason_id, $gastoOpIds, $fruitIds, $branchIds);
+            $monthsFields = $this->getMonthsFields($team_id, $company_reason_id, $gastoOpIds, $fruitIds, $branchIds);
+            $monthsAdministrationInv = $this->getMonthsAdministration($team_id, $company_reason_id, $inversionOpIds, $fruitIds, $branchIds);
+            $monthsFieldsInv = $this->getMonthsFields($team_id, $company_reason_id, $inversionOpIds, $fruitIds, $branchIds);
 
             // Crear arrays de presupuesto por mes
             $budgetByMonth = [];
@@ -471,8 +547,8 @@ class ComparativeOutflowsDashboardController extends Controller
 
             // Batch: obtener facturado y consumido de TODOS los meses en pocas queries
             // Las facturas no tienen frutal: con filtro de frutal el Facturado no aplica (el frontend muestra Consumido)
-            $allInvoicedByMonth = $fruitIds ? array_fill(1, 12, 0.0) : $this->getAllInvoicedByMonth($season_id, $team_id, $company_reason_id);
-            $allConsumedByMonth = $this->getAllConsumedByMonth($season_id, $team_id, $company_reason_id, $fruitIds);
+            $allInvoicedByMonth = $fruitIds ? array_fill(1, 12, 0.0) : $this->getAllInvoicedByMonth($season_id, $team_id, $company_reason_id, $branchIds);
+            $allConsumedByMonth = $this->getAllConsumedByMonth($season_id, $team_id, $company_reason_id, $fruitIds, $branchIds);
 
             foreach ($months as $month) {
                 $monthId = $month['id'];
@@ -872,7 +948,7 @@ class ComparativeOutflowsDashboardController extends Controller
      * Reemplaza 12× getInvoicedForMonth() → 24 queries por 2 queries.
      * @return array [month_id => total]
      */
-    private function getAllInvoicedByMonth($season_id, $team_id, $company_reason_id = null)
+    private function getAllInvoicedByMonth($season_id, $team_id, $company_reason_id = null, $branch_ids = null)
     {
         // Inicializar todos los meses en 0
         $result = array_fill(1, 12, 0.0);
@@ -893,6 +969,7 @@ class ComparativeOutflowsDashboardController extends Controller
                           ->orWhereNull('i.company_reason_id');
                     });
                 })
+                ->when($branch_ids, fn($q) => $q->whereIn('ip.branch_id', $branch_ids))
                 ->select(
                     'i.month_id',
                     DB::raw('SUM(ip.unit_price * ip.amount) as total')
@@ -908,6 +985,7 @@ class ComparativeOutflowsDashboardController extends Controller
             // Las NC financieras ya ajustaron el unit_price del invoice_product
             $notesByMonth = DB::table('credit_debit_notes as cdn')
                 ->join('credit_debit_note_items as cdni', 'cdn.id', '=', 'cdni.credit_debit_note_id')
+                ->leftJoin('invoice_products as source_ip', 'cdni.invoice_product_id', '=', 'source_ip.id')
                 ->leftJoin('invoices as i', 'cdn.invoice_id', '=', 'i.id')
                 ->where('cdn.team_id', $team_id)
                 ->where('cdn.season_id', $season_id)
@@ -918,6 +996,7 @@ class ComparativeOutflowsDashboardController extends Controller
                           ->orWhereNull('i.company_reason_id');
                     });
                 })
+                ->when($branch_ids, fn($q) => $this->applyNoteBranchFilter($q, $branch_ids))
                 ->select(
                     DB::raw('MONTH(cdn.date) as month_id'),
                     'cdn.type',
@@ -947,7 +1026,7 @@ class ComparativeOutflowsDashboardController extends Controller
      * Reemplaza 12× getConsumedForMonth() → 24-48 queries por ~4 queries.
      * @return array [month_id => ['total' => float, 'total_with_investments' => float]]
      */
-    private function getAllConsumedByMonth($season_id, $team_id, $company_reason_id = null, $fruit_ids = null)
+    private function getAllConsumedByMonth($season_id, $team_id, $company_reason_id = null, $fruit_ids = null, $branch_ids = null)
     {
         // Inicializar todos los meses
         $result = [];
@@ -964,19 +1043,19 @@ class ComparativeOutflowsDashboardController extends Controller
                 ->with([
                     'invoiceProduct:id,unit_price,invoice_id',
                     'creditDebitNoteItem:id,unit_price,credit_debit_note_id',
-                    'costCenters.costCenter:id,company_reason_id,fruit_id,surface',
+                    'costCenters.costCenter:id,company_reason_id,fruit_id,branch_id,surface',
                     'operation:id,name',
                 ])
                 ->get();
 
             foreach ($allOutflows as $outflow) {
-                if (!$this->outflowMatchesCompanyReason($outflow, $company_reason_id, $fruit_ids)) continue;
+                if (!$this->outflowMatchesCompanyReason($outflow, $company_reason_id, $fruit_ids, $branch_ids)) continue;
 
                 // Mes de la SALIDA (fecha propia del outflow), no de la factura/nota de origen
                 if (!$outflow->date) continue;
                 $monthId = (int) date('n', strtotime($outflow->date));
 
-                $amount = $this->proratedOutflowAmount($outflow, $company_reason_id, $fruit_ids);
+                $amount = $this->proratedOutflowAmount($outflow, $company_reason_id, $fruit_ids, $branch_ids);
                 if ($amount == 0.0) continue;
 
                 // Verificar si es inversión
@@ -1188,7 +1267,7 @@ class ComparativeOutflowsDashboardController extends Controller
     /**
      * Comparación por Level1
      */
-    private function getComparisonByLevel1($season_id, $team_id, $company_reason_id = null, $gastoOperationId = null, $inversionOperationId = null, $fruitIds = null)
+    private function getComparisonByLevel1($season_id, $team_id, $company_reason_id = null, $gastoOperationId = null, $inversionOperationId = null, $fruitIds = null, $branchIds = null)
     {
         try {
             // Inicializar array para almacenar todas las categorías encontradas
@@ -1199,7 +1278,7 @@ class ComparativeOutflowsDashboardController extends Controller
             //    (solo operación "Gasto"; "Inversión" se calcula aparte y se suma en el frontend
             //    cuando el toggle "Incluir Inversiones" está activo)
             // ========================================
-            $budgetByLevel = $this->getBudgetTotalsByLevel12($season_id, $team_id, $company_reason_id, false, $gastoOperationId ? [$gastoOperationId] : null, $fruitIds);
+            $budgetByLevel = $this->getBudgetTotalsByLevel12($season_id, $team_id, $company_reason_id, false, $gastoOperationId ? [$gastoOperationId] : null, $fruitIds, $branchIds);
             
             foreach ($budgetByLevel as $row) {
                 $fullName = $row['level1_name'] . ' - ' . $row['level2_name'] . ' - ' . $row['level3_name'];
@@ -1213,7 +1292,7 @@ class ComparativeOutflowsDashboardController extends Controller
             }
 
             // Presupuesto de Inversión, mismos módulos pero filtrado por operación "Inversión"
-            $investmentByLevel = $this->getBudgetTotalsByLevel12($season_id, $team_id, $company_reason_id, false, $inversionOperationId ? [$inversionOperationId] : null, $fruitIds);
+            $investmentByLevel = $this->getBudgetTotalsByLevel12($season_id, $team_id, $company_reason_id, false, $inversionOperationId ? [$inversionOperationId] : null, $fruitIds, $branchIds);
 
             foreach ($investmentByLevel as $row) {
                 $fullName = $row['level1_name'] . ' - ' . $row['level2_name'] . ' - ' . $row['level3_name'];
@@ -1249,6 +1328,7 @@ class ComparativeOutflowsDashboardController extends Controller
                           ->orWhereNull('i.company_reason_id');
                     });
                 })
+                ->when($branchIds, fn($q) => $q->whereIn('ip.branch_id', $branchIds))
                 ->select(
                     DB::raw('COALESCE(l1.name, "Sin Clasificar") as level1_name'),
                     DB::raw('COALESCE(l2.name, "Sin Clasificar") as level2_name'),
@@ -1276,6 +1356,7 @@ class ComparativeOutflowsDashboardController extends Controller
             // Notas de Crédito/Débito (solo affects_inventory=1) con filtro razón social
             $notesByLevel2 = $fruitIds ? collect() : DB::table('credit_debit_notes as cdn')
                 ->join('credit_debit_note_items as cdni', 'cdn.id', '=', 'cdni.credit_debit_note_id')
+                ->leftJoin('invoice_products as source_ip', 'cdni.invoice_product_id', '=', 'source_ip.id')
                 ->join('products as p', 'cdni.product_id', '=', 'p.id')
                 ->leftJoin('level3s as l3', 'p.level3_id', '=', 'l3.id')
                 ->leftJoin('level2s as l2', 'l3.level2_id', '=', 'l2.id')
@@ -1290,6 +1371,7 @@ class ComparativeOutflowsDashboardController extends Controller
                           ->orWhereNull('i.company_reason_id');
                     });
                 })
+                ->when($branchIds, fn($q) => $this->applyNoteBranchFilter($q, $branchIds))
                 ->select(
                     DB::raw('COALESCE(l1.name, "Sin Clasificar") as level1_name'),
                     DB::raw('COALESCE(l2.name, "Sin Clasificar") as level2_name'),
@@ -1337,7 +1419,7 @@ class ComparativeOutflowsDashboardController extends Controller
                     'level3.level2.level1',
                     'invoiceProduct:id,unit_price',
                     'creditDebitNoteItem:id,unit_price',
-                    'costCenters.costCenter:id,company_reason_id,fruit_id,surface',
+                    'costCenters.costCenter:id,company_reason_id,fruit_id,branch_id,surface',
                 ])
                 ->get()
                 ->groupBy(function($outflow) {
@@ -1351,9 +1433,9 @@ class ComparativeOutflowsDashboardController extends Controller
                 });
 
             foreach ($outflowsByLevel2 as $fullName => $outflows) {
-                $total = $outflows->sum(function($outflow) use ($company_reason_id, $fruitIds) {
-                    if (!$this->outflowMatchesCompanyReason($outflow, $company_reason_id, $fruitIds)) return 0.0;
-                    return $this->proratedOutflowAmount($outflow, $company_reason_id, $fruitIds);
+                $total = $outflows->sum(function($outflow) use ($company_reason_id, $fruitIds, $branchIds) {
+                    if (!$this->outflowMatchesCompanyReason($outflow, $company_reason_id, $fruitIds, $branchIds)) return 0.0;
+                    return $this->proratedOutflowAmount($outflow, $company_reason_id, $fruitIds, $branchIds);
                 });
 
                 if (!isset($categories[$fullName])) {
@@ -1450,7 +1532,7 @@ class ComparativeOutflowsDashboardController extends Controller
      *
      * @return array ["level1||level2||level3" => ['level1'=>, 'level2'=>, 'level3'=>, 'monthly'=> float[12]]]
      */
-    private function getInvoicedMonthlyByLevel123($season_id, $team_id, $company_reason_id, array $months): array
+    private function getInvoicedMonthlyByLevel123($season_id, $team_id, $company_reason_id, array $months, $branch_ids = null): array
     {
         $monthIndexMap = [];
         foreach ($months as $i => $m) {
@@ -1486,6 +1568,7 @@ class ComparativeOutflowsDashboardController extends Controller
                       ->orWhereNull('i.company_reason_id');
                 });
             })
+            ->when($branch_ids, fn($q) => $q->whereIn('ip.branch_id', $branch_ids))
             ->select(
                 DB::raw('COALESCE(l1.name, "Sin Clasificar") as level1_name'),
                 DB::raw('COALESCE(l2.name, "Sin Clasificar") as level2_name'),
@@ -1505,6 +1588,7 @@ class ComparativeOutflowsDashboardController extends Controller
         // nunca se guarda al crear/editar la nota (queda siempre NULL).
         $notesByMonth = DB::table('credit_debit_notes as cdn')
             ->join('credit_debit_note_items as cdni', 'cdn.id', '=', 'cdni.credit_debit_note_id')
+            ->leftJoin('invoice_products as source_ip', 'cdni.invoice_product_id', '=', 'source_ip.id')
             ->join('products as p', 'cdni.product_id', '=', 'p.id')
             ->leftJoin('level3s as l3', 'p.level3_id', '=', 'l3.id')
             ->leftJoin('level2s as l2', 'l3.level2_id', '=', 'l2.id')
@@ -1519,6 +1603,7 @@ class ComparativeOutflowsDashboardController extends Controller
                       ->orWhereNull('i.company_reason_id');
                 });
             })
+            ->when($branch_ids, fn($q) => $this->applyNoteBranchFilter($q, $branch_ids))
             ->select(
                 DB::raw('COALESCE(l1.name, "Sin Clasificar") as level1_name'),
                 DB::raw('COALESCE(l2.name, "Sin Clasificar") as level2_name'),
@@ -1546,14 +1631,14 @@ class ComparativeOutflowsDashboardController extends Controller
      * @return array [{level1, level2, level3, budget_monthly: float[12], invoiced_monthly: float[12],
      *                 payroll_monthly: float[12], real_monthly: float[12], difference_monthly: float[12], ...totales}]
      */
-    private function getComparisonByLevel1Monthly($season_id, $team_id, $company_reason_id, array $months, $gastoOperationId = null, $inversionOperationId = null, $fruitIds = null): array
+    private function getComparisonByLevel1Monthly($season_id, $team_id, $company_reason_id, array $months, $gastoOperationId = null, $inversionOperationId = null, $fruitIds = null, $branchIds = null): array
     {
         try {
-            $budgetRows  = $this->getBudgetTotalsByLevel12($season_id, $team_id, $company_reason_id, true, $gastoOperationId ? [$gastoOperationId] : null, $fruitIds);
-            $investmentRows = $this->getBudgetTotalsByLevel12($season_id, $team_id, $company_reason_id, true, $inversionOperationId ? [$inversionOperationId] : null, $fruitIds);
+            $budgetRows  = $this->getBudgetTotalsByLevel12($season_id, $team_id, $company_reason_id, true, $gastoOperationId ? [$gastoOperationId] : null, $fruitIds, $branchIds);
+            $investmentRows = $this->getBudgetTotalsByLevel12($season_id, $team_id, $company_reason_id, true, $inversionOperationId ? [$inversionOperationId] : null, $fruitIds, $branchIds);
             // Las facturas no tienen frutal: con filtro de frutal el Facturado no aplica (el frontend usa Consumido)
-            $invoicedMap = $fruitIds ? [] : $this->getInvoicedMonthlyByLevel123($season_id, $team_id, $company_reason_id, $months);
-            $payrollRows = $this->getPayrollByLevel3Monthly($team_id, $season_id, $months, $company_reason_id, $fruitIds);
+            $invoicedMap = $fruitIds ? [] : $this->getInvoicedMonthlyByLevel123($season_id, $team_id, $company_reason_id, $months, $branchIds);
+            $payrollRows = $this->getPayrollByLevel3Monthly($team_id, $season_id, $months, $company_reason_id, $fruitIds, $branchIds);
 
             $categories = [];
             $emptyRow = function ($level1, $level2, $level3) {
@@ -1655,7 +1740,7 @@ class ComparativeOutflowsDashboardController extends Controller
      * Replica la lógica de DashboardController->getTotalsByLevel12()
      * Retorna: [level1_id, level1_name, level2_id, level2_name, total_amount]
      */
-    private function getBudgetTotalsByLevel12($season_id, $team_id, $company_reason_id = null, $trackMonthly = false, $operationIds = null, $fruitIds = null)
+    private function getBudgetTotalsByLevel12($season_id, $team_id, $company_reason_id = null, $trackMonthly = false, $operationIds = null, $fruitIds = null, $branchIds = null)
     {
         $season = \App\Models\Season::select('month_id')->where('id', $season_id)->first();
         $currentMonth = $season ? $season->month_id : 1;
@@ -1682,10 +1767,13 @@ class ComparativeOutflowsDashboardController extends Controller
         if ($fruitIds) {
             $costCentersQuery->whereIn('fruit_id', $fruitIds);
         }
+        if ($branchIds) {
+            $costCentersQuery->whereIn('branch_id', $branchIds);
+        }
         $costCenters = $costCentersQuery->get(['id', 'fruit_id', 'surface'])->keyBy('id');
 
         // Administración y Generales Campo no tienen CC propio: se atribuyen por su sucursal (branch_id)
-        $branchRatios = $this->getBranchCompanyReasonRatios($season_id, $company_reason_id, $fruitIds);
+        $branchRatios = $this->getBranchCompanyReasonRatios($season_id, $company_reason_id, $fruitIds, $branchIds);
 
         $totals = [];
         
@@ -2043,7 +2131,9 @@ class ComparativeOutflowsDashboardController extends Controller
             $countMonths = count($activeMonths);
             if ($countMonths > 0) {
                 $quantity = ($adm->quantity !== null && ($adm->quantity > 0)) ? ((in_array($adm->unit_id ?? null, [2, 4])) ? ($adm->quantity / 1000) : $adm->quantity) : 0;
-                $ratio = (!$company_reason_id && !$fruitIds) ? 1.0 : (is_null($adm->branch_id) ? 0.0 : ($branchRatios[$adm->branch_id] ?? 0.0));
+                $ratio = (!$company_reason_id && !$fruitIds)
+                    ? (($branchIds && !in_array((int) $adm->branch_id, $branchIds, true)) ? 0.0 : 1.0)
+                    : (is_null($adm->branch_id) ? 0.0 : ($branchRatios[$adm->branch_id] ?? 0.0));
                 $amountPerMonth = round($adm->price * $quantity * $ratio, 2);
                 $monthlyAmounts = array_fill(0, 12, 0.0);
                 foreach ($months as $idx => $month) {
@@ -2093,7 +2183,9 @@ class ComparativeOutflowsDashboardController extends Controller
             $countMonths = count($activeMonths);
             if ($countMonths > 0) {
                 $quantity = ($fld->quantity !== null && ($fld->quantity > 0)) ? ((in_array($fld->unit_id ?? null, [2, 4])) ? ($fld->quantity / 1000) : $fld->quantity) : 0;
-                $ratio = (!$company_reason_id && !$fruitIds) ? 1.0 : (is_null($fld->branch_id) ? 0.0 : ($branchRatios[$fld->branch_id] ?? 0.0));
+                $ratio = (!$company_reason_id && !$fruitIds)
+                    ? (($branchIds && !in_array((int) $fld->branch_id, $branchIds, true)) ? 0.0 : 1.0)
+                    : (is_null($fld->branch_id) ? 0.0 : ($branchRatios[$fld->branch_id] ?? 0.0));
                 $amountPerMonth = round($fld->price * $quantity * $ratio, 2);
                 $monthlyAmounts = array_fill(0, 12, 0.0);
                 foreach ($months as $idx => $month) {
@@ -2454,15 +2546,16 @@ class ComparativeOutflowsDashboardController extends Controller
      * de más de una razón social, por eso se prorratea a nivel de esa sucursal
      * específica (no sobre el total de superficie de todo el equipo).
      */
-    private function getBranchCompanyReasonRatios($season_id, $company_reason_id, $fruit_ids = null)
+    private function getBranchCompanyReasonRatios($season_id, $company_reason_id, $fruit_ids = null, $branch_ids = null)
     {
-        if (!$company_reason_id && !$fruit_ids) {
+        if (!$company_reason_id && !$fruit_ids && !$branch_ids) {
             return [];
         }
 
         $branchSurfaces = DB::table('cost_centers')
             ->where('season_id', $season_id)
             ->whereNotNull('branch_id')
+            ->when($branch_ids, fn($q) => $q->whereIn('branch_id', $branch_ids))
             ->select('branch_id', 'company_reason_id', 'fruit_id', DB::raw('SUM(surface) as surface'))
             ->groupBy('branch_id', 'company_reason_id', 'fruit_id')
             ->get()
@@ -2481,7 +2574,7 @@ class ComparativeOutflowsDashboardController extends Controller
         return $ratios;
     }
 
-    private function getMonthsAdministration($team_id, $company_reason_id = null, $operationIds = null, $fruit_ids = null)
+    private function getMonthsAdministration($team_id, $company_reason_id = null, $operationIds = null, $fruit_ids = null, $branch_ids = null)
     {
         $season_id = session('season_id');
         $season = Season::select('month_id')->where('id', $season_id)->first();
@@ -2494,7 +2587,7 @@ class ComparativeOutflowsDashboardController extends Controller
         $result = array_fill_keys($months, 0);
 
         // Ratio de atribución por sucursal según razón social filtrada
-        $branchRatios = $this->getBranchCompanyReasonRatios($season_id, $company_reason_id, $fruit_ids);
+        $branchRatios = $this->getBranchCompanyReasonRatios($season_id, $company_reason_id, $fruit_ids, $branch_ids);
 
         // Batch: JOIN administrations con items agrupados por mes y sucursal
         $query = \App\Support\ActiveBudgetVersion::table('administrations as a')
@@ -2524,14 +2617,14 @@ class ComparativeOutflowsDashboardController extends Controller
             }
             // Sin razón social ni frutal filtrados: 100%. Con filtro, sin sucursal asignada: se excluye (igual que fields.index al filtrar por sucursal)
             $ratio = (!$company_reason_id && !$fruit_ids)
-                ? 1.0
+                ? (($branch_ids && !in_array((int) $row->branch_id, $branch_ids, true)) ? 0.0 : 1.0)
                 : (is_null($row->branch_id) ? 0.0 : ($branchRatios[$row->branch_id] ?? 0.0));
             $result[$row->month_id] += floatval($row->total) * $ratio;
         }
         return $result;
     }
 
-    private function getMonthsFields($team_id, $company_reason_id = null, $operationIds = null, $fruit_ids = null)
+    private function getMonthsFields($team_id, $company_reason_id = null, $operationIds = null, $fruit_ids = null, $branch_ids = null)
     {
         $season_id = session('season_id');
         $season = Season::select('month_id')->where('id', $season_id)->first();
@@ -2544,7 +2637,7 @@ class ComparativeOutflowsDashboardController extends Controller
         $result = array_fill_keys($months, 0);
 
         // Ratio de atribución por sucursal según razón social filtrada
-        $branchRatios = $this->getBranchCompanyReasonRatios($season_id, $company_reason_id, $fruit_ids);
+        $branchRatios = $this->getBranchCompanyReasonRatios($season_id, $company_reason_id, $fruit_ids, $branch_ids);
 
         // Batch: JOIN fields con items agrupados por mes y sucursal
         $query = \App\Support\ActiveBudgetVersion::table('fields as f')
@@ -2573,7 +2666,7 @@ class ComparativeOutflowsDashboardController extends Controller
                 continue;
             }
             $ratio = (!$company_reason_id && !$fruit_ids)
-                ? 1.0
+                ? (($branch_ids && !in_array((int) $row->branch_id, $branch_ids, true)) ? 0.0 : 1.0)
                 : (is_null($row->branch_id) ? 0.0 : ($branchRatios[$row->branch_id] ?? 0.0));
             $result[$row->month_id] += floatval($row->total) * $ratio;
         }

@@ -19,6 +19,8 @@ class GetComparativePayrollMonthlyDetailController extends Controller
             'company_reason_ids.*' => 'integer',
             'fruit_ids'           => 'nullable|array',
             'fruit_ids.*'         => 'integer',
+            'branch_ids'           => 'nullable|array',
+            'branch_ids.*'         => 'integer',
         ]);
 
         $user             = Auth::user();
@@ -35,6 +37,11 @@ class GetComparativePayrollMonthlyDetailController extends Controller
             ->map(fn ($id) => (int) $id)
             ->values()
             ->all();
+        $branchIds = collect($request->input('branch_ids', []))
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
 
         if (!$season_id) {
             return response()->json(['error' => 'Sin temporada activa'], 422);
@@ -45,7 +52,8 @@ class GetComparativePayrollMonthlyDetailController extends Controller
             $season_id,
             $month_id,
             count($companyReasonIds) > 0 ? $companyReasonIds : null,
-            count($fruitIds) > 0 ? $fruitIds : null
+            count($fruitIds) > 0 ? $fruitIds : null,
+            count($branchIds) > 0 ? $branchIds : null
         );
 
         $rows = [];

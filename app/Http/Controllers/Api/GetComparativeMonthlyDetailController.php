@@ -22,6 +22,8 @@ class GetComparativeMonthlyDetailController extends Controller
             'company_reason_ids.*' => 'integer',
             'fruit_ids'            => 'nullable|array',
             'fruit_ids.*'          => 'integer',
+            'branch_ids'            => 'nullable|array',
+            'branch_ids.*'          => 'integer',
         ]);
 
         $user               = Auth::user();
@@ -41,6 +43,12 @@ class GetComparativeMonthlyDetailController extends Controller
             ->values()
             ->all();
         $fruitIds           = count($fruitIds) > 0 ? $fruitIds : null;
+        $branchIds          = collect($request->input('branch_ids', []))
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->values()
+            ->all();
+        $branchIds          = count($branchIds) > 0 ? $branchIds : null;
 
         if (!$season_id) {
             return response()->json(['error' => 'Sin temporada activa'], 422);
@@ -62,6 +70,7 @@ class GetComparativeMonthlyDetailController extends Controller
             ->where('i.month_id', $month_id)
             // Las facturas no tienen frutal: con filtro de frutal el Facturado no aplica
             ->when($fruitIds, fn ($q) => $q->whereRaw('1 = 0'))
+            ->when($branchIds, fn ($q) => $q->whereIn('ip.branch_id', $branchIds))
             ->when($companyReasonId, function ($q) use ($companyReasonId) {
                 $q->where(function ($w) use ($companyReasonId) {
                     $w->whereIn('i.company_reason_id', $companyReasonId)
@@ -98,6 +107,15 @@ class GetComparativeMonthlyDetailController extends Controller
             ->where('cdn.affects_inventory', 1)
             ->whereMonth('cdn.date', $month_id)
             ->when($fruitIds, fn ($q) => $q->whereRaw('1 = 0'))
+            ->when($branchIds, function ($q) use ($branchIds) {
+                $q->where(function ($notes) use ($branchIds) {
+                    $notes->whereIn('cdni.branch_id', $branchIds)
+                        ->orWhere(function ($fallback) use ($branchIds) {
+                            $fallback->whereNull('cdni.branch_id')
+                                ->whereIn('ip.branch_id', $branchIds);
+                        });
+                });
+            })
             ->when($companyReasonId, function ($q) use ($companyReasonId) {
                 $q->leftJoin('invoices as i_cdn', 'cdn.invoice_id', '=', 'i_cdn.id')
                   ->where(function ($w) use ($companyReasonId) {
@@ -153,7 +171,7 @@ class GetComparativeMonthlyDetailController extends Controller
                 'invoiceProduct.product:id,name',
                 'creditDebitNoteItem:id,unit_price,credit_debit_note_id,product_id',
                 'creditDebitNoteItem.product:id,name',
-                'costCenters.costCenter:id,company_reason_id,fruit_id,surface',
+                'costCenters.costCenter:id,company_reason_id,fruit_id,branch_id,surface',
                 'operation:id,name',
                 'level3:id,name,level2_id',
                 'level3.level2:id,name,level1_id',
@@ -163,7 +181,7 @@ class GetComparativeMonthlyDetailController extends Controller
 
         $consumedMap = [];
         foreach ($outflows as $outflow) {
-            if (!$this->outflowMatchesCompanyReason($outflow, $companyReasonId, $fruitIds)) continue;
+            if (!$this->outflowMatchesCompanyReason($outflow, $companyReasonId, $fruitIds, $branchIds)) continue;
 
             // Excluir inversiones si el toggle está desactivado (mismo criterio que el gráfico)
             $isInvestment = $outflow->operation && stripos($outflow->operation->name, 'inversion') !== false;
@@ -172,7 +190,7 @@ class GetComparativeMonthlyDetailController extends Controller
             $product = $outflow->invoiceProduct?->product ?? $outflow->creditDebitNoteItem?->product;
             if (!$product) continue;
 
-            $amount = $this->proratedOutflowAmount($outflow, $companyReasonId, $fruitIds);
+            $amount = $this->proratedOutflowAmount($outflow, $companyReasonId, $fruitIds, $branchIds);
             if ($amount == 0.0) continue;
 
             // Clasificación propia del outflow (o.level3_id)

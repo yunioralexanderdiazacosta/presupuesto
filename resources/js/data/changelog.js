@@ -7,6 +7,15 @@
 
 export const changelog = [
   {
+    fecha: '2026-12-21',
+    titulo: 'Dashboard Comparativo — Filtro por sucursal',
+    items: [
+      'Puedes filtrar el dashboard por una o varias sucursales antes de seleccionar la razón social.',
+      'Las razones sociales disponibles se ajustan a las sucursales elegidas y todos los indicadores, detalles y exportaciones respetan el filtro.',
+      'El facturado utiliza la sucursal guardada en cada producto; consumos y remuneraciones se distribuyen por la sucursal de sus centros de costo.',
+    ]
+  },
+  {
     fecha: '2026-12-19',
     titulo: 'Cosecha — Filtros de despachos más rápidos',
     items: [
