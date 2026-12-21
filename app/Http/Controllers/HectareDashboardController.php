@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\CostCenter;
 use App\Models\Outflow;
+use App\Support\CostCenterAllocation;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -114,29 +115,23 @@ class HectareDashboardController extends Controller
     }
 
     /**
-     * Subconsulta reutilizable: superficie total por outflow
+     * Subconsulta reutilizable: superficie total y cantidad de CC por outflow
      */
     private function surfaceTotalsSubquery()
     {
-        return DB::table('outflow_cost_center')
-            ->join('cost_centers', 'outflow_cost_center.cost_center_id', '=', 'cost_centers.id')
-            ->select('outflow_cost_center.outflow_id', DB::raw('SUM(cost_centers.surface) as total_surface'))
-            ->groupBy('outflow_cost_center.outflow_id');
+        return CostCenterAllocation::totalsSubquery('outflow_cost_center', 'outflow_id');
     }
 
     /**
-     * Expresión SQL del monto prorrateado por superficie
+     * Expresión SQL del monto prorrateado con la regla única (CostCenterAllocation)
      */
     private function proratedAmountExpression()
     {
+        $share = CostCenterAllocation::shareSql('cost_centers.surface', 'surface_totals');
+
         return "
-            CASE 
-                WHEN cost_centers.surface = 0 THEN 
-                    outflows.quantity * COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, 0)
-                ELSE 
-                    (cost_centers.surface * (outflows.quantity / NULLIF(surface_totals.total_surface, 0))) * 
-                    COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, 0)
-            END
+            outflows.quantity * COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, 0)
+            * {$share}
         ";
     }
 

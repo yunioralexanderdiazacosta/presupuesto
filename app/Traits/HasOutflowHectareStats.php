@@ -2,24 +2,22 @@
 
 namespace App\Traits;
 
+use App\Support\CostCenterAllocation;
 use Illuminate\Support\Facades\DB;
 
 trait HasOutflowHectareStats
 {
     /**
-     * Expresión SQL del monto prorrateado por superficie cuando un consumo se
-     * reparte en varios centros de costo (mismo criterio que HectareDashboardController).
+     * Expresión SQL del monto prorrateado entre los centros de costo del consumo con la regla única
+     * (CostCenterAllocation: por superficie, o en partes iguales si todos tienen superficie 0).
      */
     private function hectareProratedAmountExpression()
     {
+        $share = CostCenterAllocation::shareSql('cost_centers.surface', 'surface_totals');
+
         return "
-            CASE
-                WHEN cost_centers.surface = 0 THEN
-                    outflows.quantity * COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, fuel_invoice_products.unit_price, 0)
-                ELSE
-                    (cost_centers.surface * (outflows.quantity / NULLIF(surface_totals.total_surface, 0))) *
-                    COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, fuel_invoice_products.unit_price, 0)
-            END
+            outflows.quantity * COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, fuel_invoice_products.unit_price, 0)
+            * {$share}
         ";
     }
 
@@ -31,10 +29,7 @@ trait HasOutflowHectareStats
     {
         $amountExpr = $this->hectareProratedAmountExpression();
 
-        $surfaceTotalsSubquery = DB::table('outflow_cost_center')
-            ->join('cost_centers', 'outflow_cost_center.cost_center_id', '=', 'cost_centers.id')
-            ->select('outflow_cost_center.outflow_id', DB::raw('SUM(cost_centers.surface) as total_surface'))
-            ->groupBy('outflow_cost_center.outflow_id');
+        $surfaceTotalsSubquery = CostCenterAllocation::totalsSubquery('outflow_cost_center', 'outflow_id');
 
         $rows = DB::table('outflows')
             ->join('outflow_cost_center', 'outflows.id', '=', 'outflow_cost_center.outflow_id')

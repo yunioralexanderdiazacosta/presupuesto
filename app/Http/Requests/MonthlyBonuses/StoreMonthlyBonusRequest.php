@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\MonthlyBonuses;
 
+use App\Rules\SameCostCenterKind;
 use Illuminate\Foundation\Http\FormRequest;
 
 class StoreMonthlyBonusRequest extends FormRequest
@@ -17,7 +18,7 @@ class StoreMonthlyBonusRequest extends FormRequest
             'contract_id'           => 'required|exists:contracts,id',
             'monthly_bonus_type_id' => 'required|exists:monthly_bonus_types,id',
             'month_id'              => 'required|exists:months,id',
-            'cost_center_ids'        => 'required|array|min:1',
+            'cost_center_ids'        => ['required', 'array', 'min:1', new SameCostCenterKind],
             'cost_center_ids.*'       => 'exists:cost_centers,id',
             'labor_type_id'         => 'required|exists:labor_types,id',
             'amount'                => 'required|integer|min:1',

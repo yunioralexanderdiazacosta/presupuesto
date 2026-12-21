@@ -5,6 +5,7 @@ namespace App\Http\Requests\DailyYields;
 use App\Models\DailyYield;
 use App\Models\LaborType;
 use App\Models\WorkSchedule;
+use App\Rules\SameCostCenterKind;
 use Carbon\Carbon;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Facades\Auth;
@@ -31,7 +32,7 @@ class StoreDailyYieldRequest extends FormRequest
             'bonus_amount' => 'nullable|integer|min:0',
             'target_price' => 'nullable|integer|min:0',
             'target_price_bonus' => 'nullable|integer|min:0',
-            'cost_center_ids' => ['nullable', 'array', $this->costCenterRequiredRule()],
+            'cost_center_ids' => ['nullable', 'array', $this->costCenterRequiredRule(), new SameCostCenterKind],
             'cost_center_ids.*' => 'exists:cost_centers,id',
             'observations' => 'nullable|string|max:500',
         ];

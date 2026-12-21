@@ -6,6 +6,7 @@ use App\Models\Branch;
 use App\Models\CompanyReason;
 use App\Models\CostCenter;
 use App\Models\CreditDebitNote;
+use App\Support\CostCenterAllocation;
 use App\Models\Invoice;
 use App\Models\Outflow;
 use Illuminate\Http\Request;
@@ -647,10 +648,8 @@ class OutflowsDashboardController extends Controller
     private function getTotalsByDevelopmentState($season_id, $team_id, $company_reason_id = null, $branch_id = null)
     {
         try {
-            $surfaceTotalsSubquery = DB::table('outflow_cost_center')
-                ->join('cost_centers', 'outflow_cost_center.cost_center_id', '=', 'cost_centers.id')
-                ->select('outflow_cost_center.outflow_id', DB::raw('SUM(cost_centers.surface) as total_surface'))
-                ->groupBy('outflow_cost_center.outflow_id');
+            $surfaceTotalsSubquery = CostCenterAllocation::totalsSubquery('outflow_cost_center', 'outflow_id');
+            $allocationShare = CostCenterAllocation::shareSql('cost_centers.surface', 'surface_totals');
 
             $query = DB::table('development_states')
                 ->join('cost_centers', 'development_states.id', '=', 'cost_centers.development_state_id')
@@ -671,15 +670,7 @@ class OutflowsDashboardController extends Controller
             $results = $query->selectRaw("
                     development_states.id,
                     development_states.name as state_name,
-                    COALESCE(SUM(
-                        CASE 
-                            WHEN cost_centers.surface = 0 THEN 
-                                outflows.quantity * COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, 0)
-                            ELSE 
-                                (cost_centers.surface * (outflows.quantity / NULLIF(surface_totals.total_surface, 0))) * 
-                                COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, 0)
-                        END
-                    ), 0) as total
+                    COALESCE(SUM(outflows.quantity * COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, 0) * {$allocationShare}), 0) as total
                 ")
                 ->groupBy('development_states.id', 'development_states.name')
                 ->orderBy('total', 'desc')
@@ -709,10 +700,8 @@ class OutflowsDashboardController extends Controller
     private function getInvestmentsByDevelopmentState($season_id, $team_id, $company_reason_id = null, $branch_id = null)
     {
         try {
-            $surfaceTotalsSubquery = DB::table('outflow_cost_center')
-                ->join('cost_centers', 'outflow_cost_center.cost_center_id', '=', 'cost_centers.id')
-                ->select('outflow_cost_center.outflow_id', DB::raw('SUM(cost_centers.surface) as total_surface'))
-                ->groupBy('outflow_cost_center.outflow_id');
+            $surfaceTotalsSubquery = CostCenterAllocation::totalsSubquery('outflow_cost_center', 'outflow_id');
+            $allocationShare = CostCenterAllocation::shareSql('cost_centers.surface', 'surface_totals');
 
             $query = DB::table('development_states')
                 ->join('cost_centers', 'development_states.id', '=', 'cost_centers.development_state_id')
@@ -736,15 +725,7 @@ class OutflowsDashboardController extends Controller
 
             $results = $query->selectRaw("
                     development_states.id,
-                    COALESCE(SUM(
-                        CASE 
-                            WHEN cost_centers.surface = 0 THEN 
-                                outflows.quantity * COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, 0)
-                            ELSE 
-                                (cost_centers.surface * (outflows.quantity / NULLIF(surface_totals.total_surface, 0))) * 
-                                COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, 0)
-                        END
-                    ), 0) as total
+                    COALESCE(SUM(outflows.quantity * COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, 0) * {$allocationShare}), 0) as total
                 ")
                 ->groupBy('development_states.id')
                 ->get();
@@ -760,10 +741,8 @@ class OutflowsDashboardController extends Controller
     private function getTotalsByDevelopmentStateWithoutInvestments($season_id, $team_id, $company_reason_id = null, $branch_id = null)
     {
         try {
-            $surfaceTotalsSubquery = DB::table('outflow_cost_center')
-                ->join('cost_centers', 'outflow_cost_center.cost_center_id', '=', 'cost_centers.id')
-                ->select('outflow_cost_center.outflow_id', DB::raw('SUM(cost_centers.surface) as total_surface'))
-                ->groupBy('outflow_cost_center.outflow_id');
+            $surfaceTotalsSubquery = CostCenterAllocation::totalsSubquery('outflow_cost_center', 'outflow_id');
+            $allocationShare = CostCenterAllocation::shareSql('cost_centers.surface', 'surface_totals');
 
             $query = DB::table('development_states')
                 ->join('cost_centers', 'development_states.id', '=', 'cost_centers.development_state_id')
@@ -789,15 +768,7 @@ class OutflowsDashboardController extends Controller
             $results = $query->selectRaw("
                     development_states.id,
                     development_states.name as state_name,
-                    COALESCE(SUM(
-                        CASE 
-                            WHEN cost_centers.surface = 0 THEN 
-                                outflows.quantity * COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, 0)
-                            ELSE 
-                                (cost_centers.surface * (outflows.quantity / NULLIF(surface_totals.total_surface, 0))) * 
-                                COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, 0)
-                        END
-                    ), 0) as total
+                    COALESCE(SUM(outflows.quantity * COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, 0) * {$allocationShare}), 0) as total
                 ")
                 ->groupBy('development_states.id', 'development_states.name')
                 ->orderBy('total', 'desc')
@@ -916,10 +887,8 @@ class OutflowsDashboardController extends Controller
     private function getTotalProduccion($season_id, $team_id, $company_reason_id = null, $branch_id = null)
     {
         try {
-            $surfaceTotalsSubquery = DB::table('outflow_cost_center')
-                ->join('cost_centers', 'outflow_cost_center.cost_center_id', '=', 'cost_centers.id')
-                ->select('outflow_cost_center.outflow_id', DB::raw('SUM(cost_centers.surface) as total_surface'))
-                ->groupBy('outflow_cost_center.outflow_id');
+            $surfaceTotalsSubquery = CostCenterAllocation::totalsSubquery('outflow_cost_center', 'outflow_id');
+            $allocationShare = CostCenterAllocation::shareSql('cost_centers.surface', 'surface_totals');
 
             $query = DB::table('development_states')
                 ->join('cost_centers', 'development_states.id', '=', 'cost_centers.development_state_id')
@@ -941,15 +910,7 @@ class OutflowsDashboardController extends Controller
             $query = $this->addCompanyReasonJoin($query, $company_reason_id, $branch_id);
 
             $result = $query->selectRaw("
-                    COALESCE(SUM(
-                        CASE 
-                            WHEN cost_centers.surface = 0 THEN 
-                                outflows.quantity * COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, 0)
-                            ELSE 
-                                (cost_centers.surface * (outflows.quantity / NULLIF(surface_totals.total_surface, 0))) * 
-                                COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, 0)
-                        END
-                    ), 0) as total_produccion
+                    COALESCE(SUM(outflows.quantity * COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, 0) * {$allocationShare}), 0) as total_produccion
                 ")
                 ->first();
 

@@ -204,10 +204,18 @@ class OutflowsController extends Controller
                 'value' => $m->id,
                 'label' => trim($m->cod_machinery . ' - ' . $m->brand)
             ]);
-        $cost_centers = \App\Models\CostCenter::where('season_id', $season_id)
+        $cost_centers = \App\Models\CostCenter::with('developmentState:id,name')
+            ->where('season_id', $season_id)
             ->whereHas('season', function($q) use ($user) {
                 $q->where('team_id', $user->team_id);
-            })->get()->map(fn($c) => ['value' => $c->id, 'label' => $c->name, 'branch_id' => $c->branch_id, 'surface' => $c->surface]);
+            })->get()->map(fn($c) => [
+                'value' => $c->id,
+                'label' => $c->name,
+                'branch_id' => $c->branch_id,
+                'surface' => $c->surface,
+                // Categoría (productivo / administrativo / personal): una salida no puede mezclarlas
+                'kind' => \App\Support\CostCenterKind::fromStateName($c->developmentState?->name),
+            ]);
 
         // Traer detalles de salidas ya registradas con sus centros de costo
         // 🔥 OPTIMIZACIÓN: Eager loading completo para evitar N+1 queries

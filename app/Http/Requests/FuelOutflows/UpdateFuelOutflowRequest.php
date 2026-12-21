@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\FuelOutflows;
 
+use App\Rules\SameCostCenterKind;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateFuelOutflowRequest extends FormRequest
@@ -16,7 +17,7 @@ class UpdateFuelOutflowRequest extends FormRequest
         return [
             'machinery_id' => 'required|exists:machineries,id',
             'operator_id' => 'required|exists:operators,id',
-            'cost_center_id' => 'nullable|array',
+            'cost_center_id' => ['nullable', 'array', new SameCostCenterKind],
             'cost_center_id.*' => 'exists:cost_centers,id',
             'invoice_product_id' => 'nullable|exists:invoice_products,id',
             'credit_debit_note_item_id' => 'nullable|exists:credit_debit_note_items,id',

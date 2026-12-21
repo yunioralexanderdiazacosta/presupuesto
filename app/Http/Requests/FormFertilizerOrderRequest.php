@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Rules\SameCostCenterKind;
 use Illuminate\Foundation\Http\FormRequest;
 
 class FormFertilizerOrderRequest extends FormRequest
@@ -24,7 +25,7 @@ class FormFertilizerOrderRequest extends FormRequest
             'products.*.unit_id' => 'nullable|exists:units,id',
             'irrigation_sectors' => 'required|array|min:1',
             'irrigation_sectors.*' => 'exists:irrigation_sectors,id',
-            'cost_centers' => 'nullable|array',
+            'cost_centers' => ['nullable', 'array', new SameCostCenterKind],
             'cost_centers.*' => 'exists:cost_centers,id',
         ];
     }

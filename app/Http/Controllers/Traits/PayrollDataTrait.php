@@ -3,10 +3,17 @@
 namespace App\Http\Controllers\Traits;
 
 use App\Models\Contract;
+use App\Support\CostCenterAllocation;
 use Illuminate\Support\Facades\DB;
 
 trait PayrollDataTrait
 {
+    /** Parte (0 a 1) de un CC en una imputación, con la regla única de reparto (superficie; partes iguales si todo es 0) */
+    private function allocationShare(string $totalsAlias): string
+    {
+        return CostCenterAllocation::shareSql('cc.surface', $totalsAlias);
+    }
+
     /**
      * Resumen total de remuneraciones para una temporada/equipo.
      * Incluye tarjas (daily_yields), bonos mensuales y horas extra.
@@ -22,7 +29,7 @@ trait PayrollDataTrait
             // Prorrateo por superficie: solo la fracción proporcional al RS
             $yieldSurfaceTotals = DB::table('daily_yield_cost_center as dycc2')
                 ->join('cost_centers as cc2', 'dycc2.cost_center_id', '=', 'cc2.id')
-                ->select('dycc2.daily_yield_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                ->select('dycc2.daily_yield_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                 ->groupBy('dycc2.daily_yield_id');
 
             $yieldRow = DB::table('daily_yield_cost_center as dycc')
@@ -39,17 +46,10 @@ trait PayrollDataTrait
                 ->when($branchIds, fn ($q) => $q->whereIn('cc.branch_id', $branchIds))
                 ->selectRaw("
                     COALESCE(SUM(
-                        CASE WHEN cc.surface = 0 OR COALESCE(surf_dy.total_surface, 0) = 0
-                            THEN (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
-                            ELSE (cc.surface / surf_dy.total_surface) * (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
-                        END
+                        {$this->allocationShare('surf_dy')} * (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
                     ), 0) as total,
                     COALESCE(SUM(
-                        CASE WHEN lt.is_absence = 1 THEN 0
-                            WHEN cc.surface = 0 OR COALESCE(surf_dy.total_surface, 0) = 0
-                            THEN COALESCE(dy.workdays, 0)
-                            ELSE (cc.surface / surf_dy.total_surface) * COALESCE(dy.workdays, 0)
-                        END
+                        CASE WHEN lt.is_absence = 1 THEN 0 ELSE {$this->allocationShare('surf_dy')} * COALESCE(dy.workdays, 0) END
                     ), 0) as workdays
                 ")
                 ->first();
@@ -75,7 +75,7 @@ trait PayrollDataTrait
             if ($companyReasonId || $fruitIds || $branchIds) {
                 $bonusSurfaceTotals = DB::table('monthly_bonus_cost_centers as mbcc2')
                     ->join('cost_centers as cc2', 'mbcc2.cost_center_id', '=', 'cc2.id')
-                    ->select('mbcc2.monthly_bonus_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                    ->select('mbcc2.monthly_bonus_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                     ->groupBy('mbcc2.monthly_bonus_id');
 
                 $bonusRow = DB::table('monthly_bonus_cost_centers as mbcc')
@@ -94,10 +94,7 @@ trait PayrollDataTrait
                     ->when($branchIds, fn ($q) => $q->whereIn('cc.branch_id', $branchIds))
                     ->selectRaw("
                         COALESCE(SUM(
-                            CASE WHEN cc.surface = 0 OR COALESCE(surf_mb.total_surface, 0) = 0
-                                THEN COALESCE(mb.amount, 0)
-                                ELSE (cc.surface / surf_mb.total_surface) * COALESCE(mb.amount, 0)
-                            END
+                            {$this->allocationShare('surf_mb')} * COALESCE(mb.amount, 0)
                         ), 0) as total
                     ")
                     ->first();
@@ -121,7 +118,7 @@ trait PayrollDataTrait
             if ($companyReasonId || $fruitIds || $branchIds) {
                 $otSurfaceTotals = DB::table('overtime_hour_cost_centers as ohcc2')
                     ->join('cost_centers as cc2', 'ohcc2.cost_center_id', '=', 'cc2.id')
-                    ->select('ohcc2.overtime_hour_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                    ->select('ohcc2.overtime_hour_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                     ->groupBy('ohcc2.overtime_hour_id');
 
                 $otRow = DB::table('overtime_hour_cost_centers as ohcc')
@@ -140,10 +137,7 @@ trait PayrollDataTrait
                     ->when($branchIds, fn ($q) => $q->whereIn('cc.branch_id', $branchIds))
                     ->selectRaw("
                         COALESCE(SUM(
-                            CASE WHEN cc.surface = 0 OR COALESCE(surf_oh.total_surface, 0) = 0
-                                THEN ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
-                                ELSE (cc.surface / surf_oh.total_surface) * ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
-                            END
+                            {$this->allocationShare('surf_oh')} * ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
                         ), 0) as total
                     ")
                     ->first();
@@ -181,7 +175,7 @@ trait PayrollDataTrait
         // ── 1. TARJAS (daily_yields) ──────────────────────────────────────
         $yieldSurfaceTotals = DB::table('daily_yield_cost_center as dycc2')
             ->join('cost_centers as cc2', 'dycc2.cost_center_id', '=', 'cc2.id')
-            ->select('dycc2.daily_yield_id', DB::raw('SUM(cc2.surface) as total_surface'))
+            ->select('dycc2.daily_yield_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
             ->groupBy('dycc2.daily_yield_id');
 
         $yieldsQuery = DB::table('development_states')
@@ -210,13 +204,7 @@ trait PayrollDataTrait
                 development_states.id,
                 development_states.name as state_name,
                 COALESCE(SUM(
-                    CASE
-                        WHEN cc.surface = 0 OR COALESCE(surf_dy.total_surface, 0) = 0 THEN
-                            (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
-                        ELSE
-                            (cc.surface / surf_dy.total_surface) *
-                            (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
-                    END
+                    {$this->allocationShare('surf_dy')} * (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
                 ), 0) as total
             ")
             ->groupBy('development_states.id', 'development_states.name')
@@ -228,7 +216,7 @@ trait PayrollDataTrait
         if ($contractIds->isNotEmpty()) {
             $bonusSurfaceTotals = DB::table('monthly_bonus_cost_centers as mbcc2')
                 ->join('cost_centers as cc2', 'mbcc2.cost_center_id', '=', 'cc2.id')
-                ->select('mbcc2.monthly_bonus_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                ->select('mbcc2.monthly_bonus_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                 ->groupBy('mbcc2.monthly_bonus_id');
 
             $bonusQuery = DB::table('development_states')
@@ -260,12 +248,7 @@ trait PayrollDataTrait
                     development_states.id,
                     development_states.name as state_name,
                     COALESCE(SUM(
-                        CASE
-                            WHEN cc.surface = 0 OR COALESCE(surf_mb.total_surface, 0) = 0 THEN
-                                COALESCE(mb.amount, 0)
-                            ELSE
-                                (cc.surface / surf_mb.total_surface) * COALESCE(mb.amount, 0)
-                        END
+                        {$this->allocationShare('surf_mb')} * COALESCE(mb.amount, 0)
                     ), 0) as total
                 ")
                 ->groupBy('development_states.id', 'development_states.name')
@@ -278,7 +261,7 @@ trait PayrollDataTrait
         if ($contractIds->isNotEmpty()) {
             $otSurfaceTotals = DB::table('overtime_hour_cost_centers as ohcc2')
                 ->join('cost_centers as cc2', 'ohcc2.cost_center_id', '=', 'cc2.id')
-                ->select('ohcc2.overtime_hour_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                ->select('ohcc2.overtime_hour_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                 ->groupBy('ohcc2.overtime_hour_id');
 
             $otQuery = DB::table('development_states')
@@ -310,13 +293,7 @@ trait PayrollDataTrait
                     development_states.id,
                     development_states.name as state_name,
                     COALESCE(SUM(
-                        CASE
-                            WHEN cc.surface = 0 OR COALESCE(surf_oh.total_surface, 0) = 0 THEN
-                                ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
-                            ELSE
-                                (cc.surface / surf_oh.total_surface) *
-                                ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
-                        END
+                        {$this->allocationShare('surf_oh')} * ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
                     ), 0) as total
                 ")
                 ->groupBy('development_states.id', 'development_states.name')
@@ -363,7 +340,7 @@ trait PayrollDataTrait
         if ($companyReasonId || $fruitIds || $branchIds) {
             $yieldSurfaceTotals = DB::table('daily_yield_cost_center as dycc2')
                 ->join('cost_centers as cc2', 'dycc2.cost_center_id', '=', 'cc2.id')
-                ->select('dycc2.daily_yield_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                ->select('dycc2.daily_yield_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                 ->groupBy('dycc2.daily_yield_id');
 
             $yieldsRows = DB::table('daily_yields as dy')
@@ -381,10 +358,7 @@ trait PayrollDataTrait
                 ->when($branchIds, fn ($q) => $q->whereIn('cc.branch_id', $branchIds))
                 ->selectRaw("COALESCE(l2.name, 'Sin Clasificar') as level2_name, COALESCE(l1.name, 'Sin Clasificar') as level1_name,
                     COALESCE(SUM(
-                        CASE WHEN cc.surface = 0 OR COALESCE(surf_dy.total_surface, 0) = 0
-                            THEN (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
-                            ELSE (cc.surface / surf_dy.total_surface) * (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
-                        END
+                        {$this->allocationShare('surf_dy')} * (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
                     ), 0) as total")
                 ->groupBy('l2.name', 'l1.name')
                 ->get();
@@ -408,7 +382,7 @@ trait PayrollDataTrait
             if ($companyReasonId || $fruitIds || $branchIds) {
                 $bonusSurfaceTotals = DB::table('monthly_bonus_cost_centers as mbcc2')
                     ->join('cost_centers as cc2', 'mbcc2.cost_center_id', '=', 'cc2.id')
-                    ->select('mbcc2.monthly_bonus_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                    ->select('mbcc2.monthly_bonus_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                     ->groupBy('mbcc2.monthly_bonus_id');
 
                 $bonusRows = DB::table('monthly_bonuses as mb')
@@ -429,10 +403,7 @@ trait PayrollDataTrait
                     ->when($branchIds, fn ($q) => $q->whereIn('cc.branch_id', $branchIds))
                     ->selectRaw("COALESCE(l2.name, 'Sin Clasificar') as level2_name, COALESCE(l1.name, 'Sin Clasificar') as level1_name,
                         COALESCE(SUM(
-                            CASE WHEN cc.surface = 0 OR COALESCE(surf_mb.total_surface, 0) = 0
-                                THEN COALESCE(mb.amount, 0)
-                                ELSE (cc.surface / surf_mb.total_surface) * COALESCE(mb.amount, 0)
-                            END
+                            {$this->allocationShare('surf_mb')} * COALESCE(mb.amount, 0)
                         ), 0) as total")
                     ->groupBy('l2.name', 'l1.name')
                     ->get();
@@ -460,7 +431,7 @@ trait PayrollDataTrait
             if ($companyReasonId || $fruitIds || $branchIds) {
                 $otSurfaceTotals = DB::table('overtime_hour_cost_centers as ohcc2')
                     ->join('cost_centers as cc2', 'ohcc2.cost_center_id', '=', 'cc2.id')
-                    ->select('ohcc2.overtime_hour_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                    ->select('ohcc2.overtime_hour_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                     ->groupBy('ohcc2.overtime_hour_id');
 
                 $otRows = DB::table('overtime_hours as oh')
@@ -481,10 +452,7 @@ trait PayrollDataTrait
                     ->when($branchIds, fn ($q) => $q->whereIn('cc.branch_id', $branchIds))
                     ->selectRaw("COALESCE(l2.name, 'Sin Clasificar') as level2_name, COALESCE(l1.name, 'Sin Clasificar') as level1_name,
                         COALESCE(SUM(
-                            CASE WHEN cc.surface = 0 OR COALESCE(surf_oh.total_surface, 0) = 0
-                                THEN ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
-                                ELSE (cc.surface / surf_oh.total_surface) * ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
-                            END
+                            {$this->allocationShare('surf_oh')} * ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
                         ), 0) as total")
                     ->groupBy('l2.name', 'l1.name')
                     ->get();
@@ -535,7 +503,7 @@ trait PayrollDataTrait
         if ($companyReasonId || $fruitIds || $branchIds) {
             $yieldSurfaceTotals = DB::table('daily_yield_cost_center as dycc2')
                 ->join('cost_centers as cc2', 'dycc2.cost_center_id', '=', 'cc2.id')
-                ->select('dycc2.daily_yield_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                ->select('dycc2.daily_yield_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                 ->groupBy('dycc2.daily_yield_id');
 
             $yieldsRows = DB::table('daily_yields as dy')
@@ -553,10 +521,7 @@ trait PayrollDataTrait
                 ->when($branchIds, fn ($q) => $q->whereIn('cc.branch_id', $branchIds))
                 ->selectRaw("COALESCE(l3.name, 'Sin Clasificar') as level3_name, COALESCE(l2.name, 'Sin Clasificar') as level2_name, COALESCE(l1.name, 'Sin Clasificar') as level1_name,
                     COALESCE(SUM(
-                        CASE WHEN cc.surface = 0 OR COALESCE(surf_dy.total_surface, 0) = 0
-                            THEN (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
-                            ELSE (cc.surface / surf_dy.total_surface) * (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
-                        END
+                        {$this->allocationShare('surf_dy')} * (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
                     ), 0) as total")
                 ->groupBy('l3.name', 'l2.name', 'l1.name')
                 ->get();
@@ -580,7 +545,7 @@ trait PayrollDataTrait
             if ($companyReasonId || $fruitIds || $branchIds) {
                 $bonusSurfaceTotals = DB::table('monthly_bonus_cost_centers as mbcc2')
                     ->join('cost_centers as cc2', 'mbcc2.cost_center_id', '=', 'cc2.id')
-                    ->select('mbcc2.monthly_bonus_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                    ->select('mbcc2.monthly_bonus_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                     ->groupBy('mbcc2.monthly_bonus_id');
 
                 $bonusRows = DB::table('monthly_bonuses as mb')
@@ -601,10 +566,7 @@ trait PayrollDataTrait
                     ->when($branchIds, fn ($q) => $q->whereIn('cc.branch_id', $branchIds))
                     ->selectRaw("COALESCE(l3.name, 'Sin Clasificar') as level3_name, COALESCE(l2.name, 'Sin Clasificar') as level2_name, COALESCE(l1.name, 'Sin Clasificar') as level1_name,
                         COALESCE(SUM(
-                            CASE WHEN cc.surface = 0 OR COALESCE(surf_mb.total_surface, 0) = 0
-                                THEN COALESCE(mb.amount, 0)
-                                ELSE (cc.surface / surf_mb.total_surface) * COALESCE(mb.amount, 0)
-                            END
+                            {$this->allocationShare('surf_mb')} * COALESCE(mb.amount, 0)
                         ), 0) as total")
                     ->groupBy('l3.name', 'l2.name', 'l1.name')
                     ->get();
@@ -632,7 +594,7 @@ trait PayrollDataTrait
             if ($companyReasonId || $fruitIds || $branchIds) {
                 $otSurfaceTotals = DB::table('overtime_hour_cost_centers as ohcc2')
                     ->join('cost_centers as cc2', 'ohcc2.cost_center_id', '=', 'cc2.id')
-                    ->select('ohcc2.overtime_hour_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                    ->select('ohcc2.overtime_hour_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                     ->groupBy('ohcc2.overtime_hour_id');
 
                 $otRows = DB::table('overtime_hours as oh')
@@ -653,10 +615,7 @@ trait PayrollDataTrait
                     ->when($branchIds, fn ($q) => $q->whereIn('cc.branch_id', $branchIds))
                     ->selectRaw("COALESCE(l3.name, 'Sin Clasificar') as level3_name, COALESCE(l2.name, 'Sin Clasificar') as level2_name, COALESCE(l1.name, 'Sin Clasificar') as level1_name,
                         COALESCE(SUM(
-                            CASE WHEN cc.surface = 0 OR COALESCE(surf_oh.total_surface, 0) = 0
-                                THEN ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
-                                ELSE (cc.surface / surf_oh.total_surface) * ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
-                            END
+                            {$this->allocationShare('surf_oh')} * ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
                         ), 0) as total")
                     ->groupBy('l3.name', 'l2.name', 'l1.name')
                     ->get();
@@ -728,7 +687,7 @@ trait PayrollDataTrait
         if ($companyReasonId || $fruitIds || $branchIds) {
             $yieldSurfaceTotals = DB::table('daily_yield_cost_center as dycc2')
                 ->join('cost_centers as cc2', 'dycc2.cost_center_id', '=', 'cc2.id')
-                ->select('dycc2.daily_yield_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                ->select('dycc2.daily_yield_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                 ->groupBy('dycc2.daily_yield_id');
 
             $yieldsRows = DB::table('daily_yields as dy')
@@ -746,10 +705,7 @@ trait PayrollDataTrait
                 ->when($branchIds, fn ($q) => $q->whereIn('cc.branch_id', $branchIds))
                 ->selectRaw("MONTH(dy.date) as month_num, COALESCE(l3.name, 'Sin Clasificar') as level3_name, COALESCE(l2.name, 'Sin Clasificar') as level2_name, COALESCE(l1.name, 'Sin Clasificar') as level1_name,
                     COALESCE(SUM(
-                        CASE WHEN cc.surface = 0 OR COALESCE(surf_dy.total_surface, 0) = 0
-                            THEN (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
-                            ELSE (cc.surface / surf_dy.total_surface) * (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
-                        END
+                        {$this->allocationShare('surf_dy')} * (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
                     ), 0) as total")
                 ->groupBy(DB::raw('MONTH(dy.date)'), 'l3.name', 'l2.name', 'l1.name')
                 ->get();
@@ -773,7 +729,7 @@ trait PayrollDataTrait
             if ($companyReasonId || $fruitIds || $branchIds) {
                 $bonusSurfaceTotals = DB::table('monthly_bonus_cost_centers as mbcc2')
                     ->join('cost_centers as cc2', 'mbcc2.cost_center_id', '=', 'cc2.id')
-                    ->select('mbcc2.monthly_bonus_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                    ->select('mbcc2.monthly_bonus_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                     ->groupBy('mbcc2.monthly_bonus_id');
 
                 $bonusRows = DB::table('monthly_bonuses as mb')
@@ -794,10 +750,7 @@ trait PayrollDataTrait
                     ->when($branchIds, fn ($q) => $q->whereIn('cc.branch_id', $branchIds))
                     ->selectRaw("mb.month_id as month_num, COALESCE(l3.name, 'Sin Clasificar') as level3_name, COALESCE(l2.name, 'Sin Clasificar') as level2_name, COALESCE(l1.name, 'Sin Clasificar') as level1_name,
                         COALESCE(SUM(
-                            CASE WHEN cc.surface = 0 OR COALESCE(surf_mb.total_surface, 0) = 0
-                                THEN COALESCE(mb.amount, 0)
-                                ELSE (cc.surface / surf_mb.total_surface) * COALESCE(mb.amount, 0)
-                            END
+                            {$this->allocationShare('surf_mb')} * COALESCE(mb.amount, 0)
                         ), 0) as total")
                     ->groupBy('mb.month_id', 'l3.name', 'l2.name', 'l1.name')
                     ->get();
@@ -825,7 +778,7 @@ trait PayrollDataTrait
             if ($companyReasonId || $fruitIds || $branchIds) {
                 $otSurfaceTotals = DB::table('overtime_hour_cost_centers as ohcc2')
                     ->join('cost_centers as cc2', 'ohcc2.cost_center_id', '=', 'cc2.id')
-                    ->select('ohcc2.overtime_hour_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                    ->select('ohcc2.overtime_hour_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                     ->groupBy('ohcc2.overtime_hour_id');
 
                 $otRows = DB::table('overtime_hours as oh')
@@ -846,10 +799,7 @@ trait PayrollDataTrait
                     ->when($branchIds, fn ($q) => $q->whereIn('cc.branch_id', $branchIds))
                     ->selectRaw("oh.month_id as month_num, COALESCE(l3.name, 'Sin Clasificar') as level3_name, COALESCE(l2.name, 'Sin Clasificar') as level2_name, COALESCE(l1.name, 'Sin Clasificar') as level1_name,
                         COALESCE(SUM(
-                            CASE WHEN cc.surface = 0 OR COALESCE(surf_oh.total_surface, 0) = 0
-                                THEN ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
-                                ELSE (cc.surface / surf_oh.total_surface) * ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
-                            END
+                            {$this->allocationShare('surf_oh')} * ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
                         ), 0) as total")
                     ->groupBy('oh.month_id', 'l3.name', 'l2.name', 'l1.name')
                     ->get();
@@ -890,7 +840,7 @@ trait PayrollDataTrait
         if ($companyReasonId || $fruitIds || $branchIds) {
             $yieldSurfaceTotals = DB::table('daily_yield_cost_center as dycc2')
                 ->join('cost_centers as cc2', 'dycc2.cost_center_id', '=', 'cc2.id')
-                ->select('dycc2.daily_yield_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                ->select('dycc2.daily_yield_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                 ->groupBy('dycc2.daily_yield_id');
 
             $yieldsRows = DB::table('daily_yields as dy')
@@ -909,10 +859,7 @@ trait PayrollDataTrait
                 ->when($branchIds, fn ($q) => $q->whereIn('cc.branch_id', $branchIds))
                 ->selectRaw("COALESCE(l2.name, 'Sin Clasificar') as level2_name, COALESCE(l1.name, 'Sin Clasificar') as level1_name,
                     COALESCE(SUM(
-                        CASE WHEN cc.surface = 0 OR COALESCE(surf_dy.total_surface, 0) = 0
-                            THEN (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
-                            ELSE (cc.surface / surf_dy.total_surface) * (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
-                        END
+                        {$this->allocationShare('surf_dy')} * (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
                     ), 0) as total")
                 ->groupBy('l2.name', 'l1.name')
                 ->get();
@@ -937,7 +884,7 @@ trait PayrollDataTrait
             if ($companyReasonId || $fruitIds || $branchIds) {
                 $bonusSurfaceTotals = DB::table('monthly_bonus_cost_centers as mbcc2')
                     ->join('cost_centers as cc2', 'mbcc2.cost_center_id', '=', 'cc2.id')
-                    ->select('mbcc2.monthly_bonus_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                    ->select('mbcc2.monthly_bonus_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                     ->groupBy('mbcc2.monthly_bonus_id');
 
                 $bonusRows = DB::table('monthly_bonuses as mb')
@@ -959,10 +906,7 @@ trait PayrollDataTrait
                     ->when($branchIds, fn ($q) => $q->whereIn('cc.branch_id', $branchIds))
                     ->selectRaw("COALESCE(l2.name, 'Sin Clasificar') as level2_name, COALESCE(l1.name, 'Sin Clasificar') as level1_name,
                         COALESCE(SUM(
-                            CASE WHEN cc.surface = 0 OR COALESCE(surf_mb.total_surface, 0) = 0
-                                THEN COALESCE(mb.amount, 0)
-                                ELSE (cc.surface / surf_mb.total_surface) * COALESCE(mb.amount, 0)
-                            END
+                            {$this->allocationShare('surf_mb')} * COALESCE(mb.amount, 0)
                         ), 0) as total")
                     ->groupBy('l2.name', 'l1.name')
                     ->get();
@@ -991,7 +935,7 @@ trait PayrollDataTrait
             if ($companyReasonId || $fruitIds || $branchIds) {
                 $otSurfaceTotals = DB::table('overtime_hour_cost_centers as ohcc2')
                     ->join('cost_centers as cc2', 'ohcc2.cost_center_id', '=', 'cc2.id')
-                    ->select('ohcc2.overtime_hour_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                    ->select('ohcc2.overtime_hour_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                     ->groupBy('ohcc2.overtime_hour_id');
 
                 $otRows = DB::table('overtime_hours as oh')
@@ -1013,10 +957,7 @@ trait PayrollDataTrait
                     ->when($branchIds, fn ($q) => $q->whereIn('cc.branch_id', $branchIds))
                     ->selectRaw("COALESCE(l2.name, 'Sin Clasificar') as level2_name, COALESCE(l1.name, 'Sin Clasificar') as level1_name,
                         COALESCE(SUM(
-                            CASE WHEN cc.surface = 0 OR COALESCE(surf_oh.total_surface, 0) = 0
-                                THEN ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
-                                ELSE (cc.surface / surf_oh.total_surface) * ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
-                            END
+                            {$this->allocationShare('surf_oh')} * ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
                         ), 0) as total")
                     ->groupBy('l2.name', 'l1.name')
                     ->get();
@@ -1075,7 +1016,7 @@ trait PayrollDataTrait
         if ($companyReasonId || $fruitIds || $branchIds) {
             $yieldSurfaceTotals = DB::table('daily_yield_cost_center as dycc2')
                 ->join('cost_centers as cc2', 'dycc2.cost_center_id', '=', 'cc2.id')
-                ->select('dycc2.daily_yield_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                ->select('dycc2.daily_yield_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                 ->groupBy('dycc2.daily_yield_id');
 
             DB::table('daily_yields as dy')
@@ -1090,10 +1031,7 @@ trait PayrollDataTrait
                 ->selectRaw("
                     MONTH(dy.date) as month_num,
                     COALESCE(SUM(
-                        CASE WHEN cc.surface = 0 OR COALESCE(surf_dy.total_surface, 0) = 0
-                            THEN (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
-                            ELSE (cc.surface / surf_dy.total_surface) * (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
-                        END
+                        {$this->allocationShare('surf_dy')} * (COALESCE(dy.amount,0) + COALESCE(dy.bonus_amount,0) + COALESCE(dy.target_price_bonus,0))
                     ), 0) as total
                 ")
                 ->groupBy(DB::raw('MONTH(dy.date)'))
@@ -1120,7 +1058,7 @@ trait PayrollDataTrait
             if ($companyReasonId || $fruitIds || $branchIds) {
                 $bonusSurfaceTotals = DB::table('monthly_bonus_cost_centers as mbcc2')
                     ->join('cost_centers as cc2', 'mbcc2.cost_center_id', '=', 'cc2.id')
-                    ->select('mbcc2.monthly_bonus_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                    ->select('mbcc2.monthly_bonus_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                     ->groupBy('mbcc2.monthly_bonus_id');
 
                 DB::table('monthly_bonuses as mb')
@@ -1138,10 +1076,7 @@ trait PayrollDataTrait
                     ->selectRaw("
                         mb.month_id,
                         COALESCE(SUM(
-                            CASE WHEN cc.surface = 0 OR COALESCE(surf_mb.total_surface, 0) = 0
-                                THEN COALESCE(mb.amount, 0)
-                                ELSE (cc.surface / surf_mb.total_surface) * COALESCE(mb.amount, 0)
-                            END
+                            {$this->allocationShare('surf_mb')} * COALESCE(mb.amount, 0)
                         ), 0) as total
                     ")
                     ->groupBy('mb.month_id')
@@ -1172,7 +1107,7 @@ trait PayrollDataTrait
             if ($companyReasonId || $fruitIds || $branchIds) {
                 $otSurfaceTotals = DB::table('overtime_hour_cost_centers as ohcc2')
                     ->join('cost_centers as cc2', 'ohcc2.cost_center_id', '=', 'cc2.id')
-                    ->select('ohcc2.overtime_hour_id', DB::raw('SUM(cc2.surface) as total_surface'))
+                    ->select('ohcc2.overtime_hour_id', DB::raw('SUM(cc2.surface) as total_surface'), DB::raw('COUNT(*) as cc_count'))
                     ->groupBy('ohcc2.overtime_hour_id');
 
                 DB::table('overtime_hours as oh')
@@ -1190,10 +1125,7 @@ trait PayrollDataTrait
                     ->selectRaw("
                         oh.month_id,
                         COALESCE(SUM(
-                            CASE WHEN cc.surface = 0 OR COALESCE(surf_oh.total_surface, 0) = 0
-                                THEN ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
-                                ELSE (cc.surface / surf_oh.total_surface) * ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
-                            END
+                            {$this->allocationShare('surf_oh')} * ROUND(oh.hours * oh.base_salary_snapshot * oh.hourly_rate_factor_snapshot * oh.overtime_multiplier_snapshot)
                         ), 0) as total
                     ")
                     ->groupBy('oh.month_id')

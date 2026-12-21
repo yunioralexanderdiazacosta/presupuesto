@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Traits;
 
+use App\Support\CostCenterAllocation;
+
 /**
  * Lógica de prorrateo de consumos (outflows) por atributos del centro de costo.
  *
@@ -80,12 +82,13 @@ trait OutflowProrationTrait
 
         if ($matching->isEmpty()) return 0.0;
 
-        // Prorrateo por superficie; si la superficie total es 0, reparto equitativo
-        $totalSurface = $ccs->sum(fn($occ) => (float) ($occ->costCenter->surface ?? 0));
-        if ($totalSurface > 0) {
-            $matchSurface = $matching->sum(fn($occ) => (float) ($occ->costCenter->surface ?? 0));
-            return $full * ($matchSurface / $totalSurface);
-        }
-        return $full * ($matching->count() / $ccs->count());
+        // Reparto con la regla única (superficie; partes iguales si todos los CC tienen superficie 0)
+        $surfaces = $ccs->map(fn($occ) => (float) ($occ->costCenter->surface ?? 0))->all();
+        $total = array_sum($surfaces);
+        $count = count($surfaces);
+
+        return $full * $matching->sum(
+            fn($occ) => CostCenterAllocation::share((float) ($occ->costCenter->surface ?? 0), $total, $count)
+        );
     }
 }

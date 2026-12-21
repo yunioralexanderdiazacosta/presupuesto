@@ -89,9 +89,15 @@ class EditOutflowController extends Controller
             'investments' => \App\Models\Investment::where('season_id', $season_id)->get(['id', 'name'])
                 ->map(fn($i) => ['value' => $i->id, 'label' => $i->name]),
             'machineries' => Machinery::where('team_id', $user->team_id)->get(['id', 'cod_machinery', 'brand']),
-            'costCenters' => CostCenter::whereHas('season', function($q) use ($user) {
-                $q->where('team_id', $user->team_id);
-            })->where('season_id', $season_id)->get(['id', 'name']),
+            'costCenters' => CostCenter::with('developmentState:id,name')
+                ->whereHas('season', function($q) use ($user) {
+                    $q->where('team_id', $user->team_id);
+                })->where('season_id', $season_id)->get(['id', 'name', 'development_state_id'])
+                ->map(fn($cc) => [
+                    'id' => $cc->id,
+                    'name' => $cc->name,
+                    'kind' => \App\Support\CostCenterKind::fromStateName($cc->developmentState?->name),
+                ]),
             'stockAvailable' => $stockAvailable,
         ];
         // Si es petición AJAX (modal), devolver JSON

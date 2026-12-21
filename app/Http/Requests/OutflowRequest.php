@@ -3,6 +3,7 @@
 namespace App\Http\Requests;
 
 use App\Models\Operation;
+use App\Rules\SameCostCenterKind;
 use App\Support\SpecificTax;
 use Illuminate\Foundation\Http\FormRequest;
 
@@ -85,7 +86,7 @@ class OutflowRequest extends FormRequest
                 }),
                 'outflows.*.notes' => 'nullable|string|max:255',
                 'outflows.*.date' => 'required|date|after:2000-01-01|before:2100-01-01',
-                'outflows.*.cost_center_ids' => 'nullable|array',
+                'outflows.*.cost_center_ids' => ['nullable', 'array', new SameCostCenterKind],
                 'outflows.*.cost_center_ids.*' => 'exists:cost_centers,id',
                 'outflows.*.level3_id' => 'required|exists:level3s,id',
             ];
@@ -103,7 +104,7 @@ class OutflowRequest extends FormRequest
             'quantity' => $this->quantityRule(fn () => $this->route('outflow')?->invoice_product_id),
             'notes' => 'nullable|string|max:255',
             'date' => 'required|date|after:2000-01-01|before:2100-01-01',
-            'cost_center_ids' => 'nullable|array',
+            'cost_center_ids' => ['nullable', 'array', new SameCostCenterKind],
             'cost_center_ids.*' => 'exists:cost_centers,id',
             'level3_id' => 'required|exists:level3s,id',
         ];

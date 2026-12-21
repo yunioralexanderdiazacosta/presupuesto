@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Contract;
 use App\Models\DailyYield;
 use App\Models\LaborType;
+use App\Rules\SameCostCenterKind;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -24,7 +25,7 @@ class BulkStoreDailyYieldController extends Controller
             'workdays'       => 'required|numeric|min:0.1|max:1',
             'bonus_type_id'  => 'nullable|exists:bonus_types,id',
             'bonus_amount'   => 'nullable|integer|min:0',
-            'cost_center_ids'   => $isUnpaidAbsence ? 'nullable|array' : 'required|array|min:1',
+            'cost_center_ids'   => array_merge($isUnpaidAbsence ? ['nullable', 'array'] : ['required', 'array', 'min:1'], [new SameCostCenterKind]),
             'cost_center_ids.*' => 'exists:cost_centers,id',
             'observations'   => 'nullable|string|max:500',
             'employees'      => 'required|array|min:1',

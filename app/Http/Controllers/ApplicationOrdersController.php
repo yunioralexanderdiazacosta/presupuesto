@@ -62,13 +62,15 @@ class ApplicationOrdersController extends Controller
             ->whereHas('season', function($q) use ($user) {
                 $q->where('team_id', $user->team_id);
             })
-            ->get(['id', 'name', 'surface', 'branch_id'])
+            ->with('developmentState:id,name')
+            ->get(['id', 'name', 'surface', 'branch_id', 'development_state_id'])
             ->map(function($cc) {
                 return [
                     'value' => $cc->id,
                     'label' => $cc->name,
                     'surface' => $cc->surface ?? 0,
                     'branch_id' => $cc->branch_id,
+                    'kind' => \App\Support\CostCenterKind::fromStateName($cc->developmentState?->name),
                 ];
             });
 

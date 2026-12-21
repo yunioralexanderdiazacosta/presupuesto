@@ -8,6 +8,25 @@
 export const changelog = [
   {
     fecha: '2026-12-21',
+    titulo: 'Salidas y Remuneraciones — Reparto corregido entre centros de costo',
+    items: [
+      'Cuando una salida, tarja, bono u hora extra se reparte entre centros de costo sin superficie (como administraciones o personales), el monto ahora se divide en partes iguales. Antes se repetía completo en cada uno y se contaba de más.',
+      'El reparto entre cuarteles con superficie no cambia: sigue siendo proporcional a las hectáreas.',
+      'La Matriz de Consumo tiene una fila de control que confirma que la suma de las columnas coincide con el total de las salidas.',
+      'Los dashboards de salidas, por hectárea y resultados usan la misma regla, por lo que algunas cifras de salidas repartidas entre administraciones o personales bajan a su valor real.',
+    ]
+  },
+  {
+    fecha: '2026-12-21',
+    titulo: 'Centros de Costo — No se pueden mezclar categorías en un mismo registro',
+    items: [
+      'Una salida, tarja, bono, hora extra, consumo de combustible, orden de aplicación u orden de fertilización ya no puede mezclar centros de costo productivos, de administración y de personales; deben ser todos de la misma categoría.',
+      'En los formularios de salidas y de órdenes de aplicación y fertilización, al elegir el primer centro de costo quedan deshabilitados los de otra categoría, y si se intenta guardar una mezcla se muestra un mensaje claro.',
+      'La categoría se toma del estado de desarrollo del centro de costo: "administracion" es administración, "personales" es personales y el resto (producción y años) es productivo.',
+    ]
+  },
+  {
+    fecha: '2026-12-21',
     titulo: 'Análisis Comparativo de Cuarteles — Preguntas a la IA',
     items: [
       'En la comparación de cuarteles puedes escribirle una pregunta a la IA, por ejemplo "analiza la incidencia de Dormex en el calibre", o usar las preguntas sugeridas.',

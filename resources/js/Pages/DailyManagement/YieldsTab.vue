@@ -568,7 +568,7 @@ function saveLine(empId) {
             Swal.fire({ icon: 'success', title: 'Tarja guardada', timer: 900, showConfirmButton: false });
         },
         onError: (errors) => {
-            const msg = errors.workdays || 'Revisa los campos.';
+            const msg = errors.workdays || errors.cost_center_ids || 'Revisa los campos.';
             Swal.fire({ icon: 'error', title: 'Error', text: msg });
         },
     });
@@ -719,7 +719,7 @@ function saveEdit() {
             Swal.fire({ icon: 'success', title: 'Tarja actualizada', timer: 900, showConfirmButton: false });
         },
         onError: (errors) => {
-            const msg = errors.workdays || 'Revisa los campos.';
+            const msg = errors.workdays || errors.cost_center_ids || 'Revisa los campos.';
             Swal.fire({ icon: 'error', title: 'Error', text: msg });
         },
     });

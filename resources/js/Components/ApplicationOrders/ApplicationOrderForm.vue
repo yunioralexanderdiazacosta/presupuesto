@@ -2,6 +2,7 @@
 import { ref, computed, watch } from 'vue';
 import axios from 'axios';
 import Multiselect from '@vueform/multiselect';
+import { optionsForSelection } from '@/utils/costCenterKind';
 import TextInput from '@/Components/TextInput.vue';
 import InputError from '@/Components/InputError.vue';
 import Swal from 'sweetalert2';
@@ -713,7 +714,7 @@ function getSimplifiedQuantity(product) {
                 </div>
                 <Multiselect
                     v-model="selectedCostCenters"
-                    :options="filteredCostCenters"
+                    :options="optionsForSelection(filteredCostCenters, selectedCostCenters)"
                     mode="tags"
                     :searchable="true"
                     :close-on-select="false"

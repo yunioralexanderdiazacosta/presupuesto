@@ -2,6 +2,7 @@
 import { ref, computed, watch, onMounted } from 'vue';
 import { useForm } from '@inertiajs/vue3';
 import Multiselect from '@vueform/multiselect';
+import { optionsForSelection } from '@/utils/costCenterKind';
 import Swal from 'sweetalert2';
 
 const props = defineProps({
@@ -367,7 +368,7 @@ onMounted(() => {
                     </div>
                     <Multiselect
                         v-model="form.cost_centers"
-                        :options="filteredCostCenters"
+                        :options="optionsForSelection(filteredCostCenters, form.cost_centers)"
                         mode="tags"
                         :searchable="true"
                         :close-on-select="false"

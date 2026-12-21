@@ -112,7 +112,7 @@ function update() {
             Swal.fire({ 
                 icon: 'error', 
                 title: 'Error', 
-                text: errors?.liters || errors?.error || 'Revisa los campos e inténtalo de nuevo.' 
+                text: errors?.liters || errors?.cost_center_id || errors?.error || 'Revisa los campos e inténtalo de nuevo.' 
             });
         }
     });

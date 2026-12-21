@@ -4,6 +4,7 @@ import axios from 'axios';
 import Swal from 'sweetalert2';
 import Multiselect from '@vueform/multiselect';
 import StockLineSelectorModal from './StockLineSelectorModal.vue';
+import { optionsForSelection, mixedKindMessage } from '@/utils/costCenterKind';
 
 
 const props = defineProps({
@@ -212,6 +213,11 @@ function submit() {
   if (!isNegativeLine.value && Number(localForm.quantity) > maxQuantity.value) {
     return Swal.fire('Error', `La cantidad no puede exceder el stock disponible (${maxQuantity.value})`, 'error');
   }
+  // No se pueden mezclar centros de costo de distinta categoría (productivos, administración, personales)
+  const mezcla = mixedKindMessage(props.costCenters, localForm.cost_center_ids);
+  if (mezcla) {
+    return Swal.fire('Atención', mezcla, 'warning');
+  }
   // Preparar datos para enviar (excluir level2_id que es solo filtro UI)
   const dataToSend = {
     id: localForm.id,
@@ -232,10 +238,15 @@ function submit() {
       emit('updated');
       emit('close');
     })
-    .catch(() => {
-      Swal.fire('Error', 'No se pudo actualizar la salida', 'error');
+    .catch((error) => {
+      const errors = error?.response?.data?.errors;
+      const message = errors ? Object.values(errors).flat()[0] : null;
+      Swal.fire('Error', message || 'No se pudo actualizar la salida', 'error');
     });
 }
+
+// Con un centro de costo elegido, los de otra categoría quedan deshabilitados
+const costCenterOptions = computed(() => optionsForSelection(props.costCenters, localForm.cost_center_ids));
 
 
 </script>
@@ -428,7 +439,7 @@ function submit() {
                 <Multiselect
                   mode="tags"
                   v-model="localForm.cost_center_ids"
-                  :options="costCenters"
+                  :options="costCenterOptions"
                   option-label="label"
                   option-value="value"
                   placeholder="Seleccione centros de costo"

@@ -8,6 +8,7 @@ use App\Models\CostCenterVariety;
 use App\Models\Variety;
 use App\Models\Fruit;
 use App\Models\DevelopmentState;
+use App\Support\CostCenterAllocation;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -185,11 +186,9 @@ class ProfitLossController extends Controller
      */
     private function getCostsByVariety($season_id, $team_id)
     {
-        // Subquery: superficie total de todos los CCs por outflow (prorrateo 1)
-        $surfaceTotals = DB::table('outflow_cost_center as occ')
-            ->join('cost_centers as cc', 'occ.cost_center_id', '=', 'cc.id')
-            ->select('occ.outflow_id', DB::raw('SUM(cc.surface) as total_surface'))
-            ->groupBy('occ.outflow_id');
+        // Subquery: superficie total y cantidad de CC por outflow (prorrateo 1, regla única de reparto)
+        $surfaceTotals = CostCenterAllocation::totalsSubquery('outflow_cost_center', 'outflow_id');
+        $ccShare = CostCenterAllocation::shareSql('cc.surface', 'st');
 
         // Subquery: superficie total de CCVs por CC (prorrateo 2)
         $ccvTotals = DB::table('cost_center_varieties')
@@ -224,11 +223,8 @@ class ProfitLossController extends Controller
                 ccv.development_state_id,
                 COALESCE(SUM(
                     CASE
-                        WHEN COALESCE(st.total_surface, 0) > 0 AND COALESCE(ccvt.total_ccv_surface, 0) > 0 THEN
-                            (cc.surface / st.total_surface) *
-                            (ccv.surface / ccvt.total_ccv_surface) *
-                            o.quantity * COALESCE(ip.unit_price, cdni.unit_price, 0)
-                        WHEN COALESCE(st.total_surface, 0) = 0 AND COALESCE(ccvt.total_ccv_surface, 0) > 0 THEN
+                        WHEN COALESCE(ccvt.total_ccv_surface, 0) > 0 THEN
+                            {$ccShare} *
                             (ccv.surface / ccvt.total_ccv_surface) *
                             o.quantity * COALESCE(ip.unit_price, cdni.unit_price, 0)
                         ELSE 0
@@ -237,11 +233,8 @@ class ProfitLossController extends Controller
                 COALESCE(SUM(
                     CASE WHEN LOWER(COALESCE(op.name, '')) NOT LIKE '%inversion%' THEN
                         CASE
-                            WHEN COALESCE(st.total_surface, 0) > 0 AND COALESCE(ccvt.total_ccv_surface, 0) > 0 THEN
-                                (cc.surface / st.total_surface) *
-                                (ccv.surface / ccvt.total_ccv_surface) *
-                                o.quantity * COALESCE(ip.unit_price, cdni.unit_price, 0)
-                            WHEN COALESCE(st.total_surface, 0) = 0 AND COALESCE(ccvt.total_ccv_surface, 0) > 0 THEN
+                            WHEN COALESCE(ccvt.total_ccv_surface, 0) > 0 THEN
+                                {$ccShare} *
                                 (ccv.surface / ccvt.total_ccv_surface) *
                                 o.quantity * COALESCE(ip.unit_price, cdni.unit_price, 0)
                             ELSE 0
@@ -258,11 +251,9 @@ class ProfitLossController extends Controller
             ->whereRaw("LOWER(REPLACE(name, 'ó', 'o')) LIKE '%administracion%'")
             ->pluck('id');
 
-        // Subconsulta superficie total por outflow (mismo que OutflowsDashboard)
-        $surfaceTotalsAdmin = DB::table('outflow_cost_center')
-            ->join('cost_centers', 'outflow_cost_center.cost_center_id', '=', 'cost_centers.id')
-            ->select('outflow_cost_center.outflow_id', DB::raw('SUM(cost_centers.surface) as total_surface'))
-            ->groupBy('outflow_cost_center.outflow_id');
+        // Subconsulta superficie total y cantidad de CC por outflow (regla única de reparto)
+        $surfaceTotalsAdmin = CostCenterAllocation::totalsSubquery('outflow_cost_center', 'outflow_id');
+        $adminShare = CostCenterAllocation::shareSql('cc.surface', 'st');
 
         $costsWithoutCCV = DB::table('outflows as o')
             ->join('outflow_cost_center as occ', 'o.id', '=', 'occ.outflow_id')
@@ -279,23 +270,11 @@ class ProfitLossController extends Controller
             ->selectRaw("
                 cc.development_state_id,
                 COALESCE(SUM(
-                    CASE
-                        WHEN cc.surface = 0 THEN
-                            o.quantity * COALESCE(ip.unit_price, cdni.unit_price, 0)
-                        ELSE
-                            (cc.surface * (o.quantity / NULLIF(st.total_surface, 0))) *
-                            COALESCE(ip.unit_price, cdni.unit_price, 0)
-                    END
+                    o.quantity * COALESCE(ip.unit_price, cdni.unit_price, 0) * {$adminShare}
                 ), 0) as cost_total,
                 COALESCE(SUM(
                     CASE WHEN LOWER(COALESCE(op.name, '')) NOT LIKE '%inversion%' THEN
-                        CASE
-                            WHEN cc.surface = 0 THEN
-                                o.quantity * COALESCE(ip.unit_price, cdni.unit_price, 0)
-                            ELSE
-                                (cc.surface * (o.quantity / NULLIF(st.total_surface, 0))) *
-                                COALESCE(ip.unit_price, cdni.unit_price, 0)
-                        END
+                        o.quantity * COALESCE(ip.unit_price, cdni.unit_price, 0) * {$adminShare}
                     ELSE 0 END
                 ), 0) as cost_no_inv
             ")
@@ -378,10 +357,8 @@ class ProfitLossController extends Controller
             ->whereRaw("LOWER(REPLACE(name, 'ó', 'o')) LIKE '%administracion%'")
             ->pluck('id');
 
-        $surfaceTotals = DB::table('outflow_cost_center')
-            ->join('cost_centers', 'outflow_cost_center.cost_center_id', '=', 'cost_centers.id')
-            ->select('outflow_cost_center.outflow_id', DB::raw('SUM(cost_centers.surface) as total_surface'))
-            ->groupBy('outflow_cost_center.outflow_id');
+        $surfaceTotals = CostCenterAllocation::totalsSubquery('outflow_cost_center', 'outflow_id');
+        $adminShare = CostCenterAllocation::shareSql('cc.surface', 'st');
 
         $adminTotal = (float) DB::table('outflows as o')
             ->join('outflow_cost_center as occ', 'o.id', '=', 'occ.outflow_id')
@@ -395,10 +372,7 @@ class ProfitLossController extends Controller
             ->whereIn('cc.development_state_id', $adminDevStateIds)
             ->where(fn($q) => $q->whereNull('op.name')->orWhereRaw('LOWER(op.name) NOT LIKE ?', ['%inversion%']))
             ->selectRaw("COALESCE(SUM(
-                CASE
-                    WHEN cc.surface = 0 THEN o.quantity * COALESCE(ip.unit_price, cdni.unit_price, 0)
-                    ELSE (cc.surface * (o.quantity / NULLIF(st.total_surface, 0))) * COALESCE(ip.unit_price, cdni.unit_price, 0)
-                END
+                o.quantity * COALESCE(ip.unit_price, cdni.unit_price, 0) * {$adminShare}
             ), 0) as total")
             ->value('total');
 

@@ -2,27 +2,23 @@
 
 namespace App\Traits;
 
+use App\Support\CostCenterAllocation;
 use Illuminate\Support\Facades\DB;
 
 trait HasOutflowBranchStats
 {
     /**
-     * Expresión SQL del monto prorrateado por superficie cuando un consumo se
-     * reparte en varios centros de costo. Si no tiene CC asignado, va completo
-     * a "Sin sucursal" (cost_centers.id IS NULL tras el LEFT JOIN).
+     * Expresión SQL del monto prorrateado entre los centros de costo del consumo con la regla única
+     * (CostCenterAllocation: por superficie, o en partes iguales si todos tienen superficie 0).
+     * Si no tiene CC asignado, va completo a "Sin sucursal" (cost_centers.id IS NULL tras el LEFT JOIN).
      */
     private function branchProratedAmountExpression()
     {
+        $share = CostCenterAllocation::shareSql('cost_centers.surface', 'surface_totals');
+
         return "
-            CASE
-                WHEN cost_centers.id IS NULL THEN
-                    outflows.quantity * COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, fuel_invoice_products.unit_price, 0)
-                WHEN cost_centers.surface = 0 THEN
-                    outflows.quantity * COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, fuel_invoice_products.unit_price, 0)
-                ELSE
-                    (cost_centers.surface * (outflows.quantity / NULLIF(surface_totals.total_surface, 0))) *
-                    COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, fuel_invoice_products.unit_price, 0)
-            END
+            outflows.quantity * COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, fuel_invoice_products.unit_price, 0)
+            * (CASE WHEN cost_centers.id IS NULL THEN 1 ELSE {$share} END)
         ";
     }
 
@@ -37,10 +33,7 @@ trait HasOutflowBranchStats
     {
         $amountExpr = $this->branchProratedAmountExpression();
 
-        $surfaceTotalsSubquery = DB::table('outflow_cost_center')
-            ->join('cost_centers', 'outflow_cost_center.cost_center_id', '=', 'cost_centers.id')
-            ->select('outflow_cost_center.outflow_id', DB::raw('SUM(cost_centers.surface) as total_surface'))
-            ->groupBy('outflow_cost_center.outflow_id');
+        $surfaceTotalsSubquery = CostCenterAllocation::totalsSubquery('outflow_cost_center', 'outflow_id');
 
         $rows = DB::table('outflows')
             ->leftJoin('outflow_cost_center', 'outflows.id', '=', 'outflow_cost_center.outflow_id')

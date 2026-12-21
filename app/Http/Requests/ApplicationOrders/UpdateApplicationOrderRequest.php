@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\ApplicationOrders;
 
+use App\Rules\SameCostCenterKind;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateApplicationOrderRequest extends FormRequest
@@ -44,7 +45,7 @@ class UpdateApplicationOrderRequest extends FormRequest
             'products.*.reingreso' => 'required|integer|min:0',
             
             // Centros de costo (array)
-            'cost_centers' => 'required|array|min:1',
+            'cost_centers' => ['required', 'array', 'min:1', new SameCostCenterKind],
             'cost_centers.*.cost_center_id' => 'required|exists:cost_centers,id',
             'cost_centers.*.surface' => 'required|numeric|min:0',
         ];

@@ -8,6 +8,7 @@ use App\Models\CostCenterVariety;
 use App\Models\FertilizerOutflow;
 use App\Models\FruitClassificationType;
 use App\Support\ApplicationMojamiento;
+use App\Support\CostCenterAllocation;
 use App\Support\DispatchAllocation;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -200,20 +201,12 @@ class CostCenterComparisonService
      */
     private function getCostosDetalle($teamId, $seasonId, $ccId)
     {
-        $shareExpr = "
-            CASE
-                WHEN cost_centers.surface = 0 THEN outflows.quantity
-                ELSE cost_centers.surface * (outflows.quantity / NULLIF(surface_totals.total_surface, 0))
-            END
-        ";
+        $shareExpr = 'outflows.quantity * ' . CostCenterAllocation::shareSql('cost_centers.surface', 'surface_totals');
         $unitPriceExpr = 'COALESCE(invoice_products.unit_price, credit_debit_note_items.unit_price, fuel_invoice_products.unit_price, 0)';
         $productIdExpr = 'COALESCE(invoice_products.product_id, credit_debit_note_items.product_id, fuel_invoice_products.product_id)';
         $amountExpr = "($shareExpr) * $unitPriceExpr";
 
-        $surfaceTotalsSubquery = DB::table('outflow_cost_center')
-            ->join('cost_centers', 'outflow_cost_center.cost_center_id', '=', 'cost_centers.id')
-            ->select('outflow_cost_center.outflow_id', DB::raw('SUM(cost_centers.surface) as total_surface'))
-            ->groupBy('outflow_cost_center.outflow_id');
+        $surfaceTotalsSubquery = CostCenterAllocation::totalsSubquery('outflow_cost_center', 'outflow_id');
 
         $rows = DB::table('outflows')
             ->join('outflow_cost_center', 'outflows.id', '=', 'outflow_cost_center.outflow_id')

@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\OvertimeHours;
 
+use App\Rules\SameCostCenterKind;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateOvertimeHourRequest extends FormRequest
@@ -19,7 +20,7 @@ class UpdateOvertimeHourRequest extends FormRequest
             'labor_type_id'    => ['required', 'exists:labor_types,id'],
             'overtime_type_id' => ['required', 'exists:overtime_types,id'],
             'hours'            => ['required', 'numeric', 'min:0.01', 'max:24'],
-            'cost_center_ids'  => ['required', 'array', 'min:1'],
+            'cost_center_ids'  => ['required', 'array', 'min:1', new SameCostCenterKind],
             'cost_center_ids.*'=> ['exists:cost_centers,id'],
             'observations'     => ['nullable', 'string', 'max:500'],
         ];

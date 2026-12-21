@@ -256,6 +256,8 @@ import SearchInput from '@/Components/SearchInput.vue';
 import Empty from '@/Components/Empty.vue';
 import OutflowEditModal from '@/Components/Outflows/OutflowEditModal.vue';
 import Multiselect from '@vueform/multiselect';
+import { costCenterShare } from '@/utils/costCenterAllocation';
+import { optionsForSelection, mixedKindMessage } from '@/utils/costCenterKind';
 
 const { appContext } = getCurrentInstance();
 const page = appContext.config.globalProperties.$page || { props: {} };
@@ -564,6 +566,14 @@ function handleSave() {
     Swal.fire({ icon: 'warning', title: 'Atención', text: 'Debe seleccionar una inversión en los registros con operación "Inversión".' });
     return;
   }
+  // No se pueden mezclar centros de costo de distinta categoría (productivos, administración, personales)
+  const mezcla = selectedOutflows.value
+    .map(sel => mixedKindMessage(props.cost_centers, sel.cost_center_ids))
+    .find(Boolean);
+  if (mezcla) {
+    Swal.fire({ icon: 'warning', title: 'Atención', text: mezcla });
+    return;
+  }
   // Filtrar solo las cards con datos obligatorios (ejemplo: cantidad y al menos un centro de costo)
   const registros = selectedOutflows.value.filter(sel => {
     return sel.quantity && sel.cost_center_ids && sel.cost_center_ids.length > 0 && (sel.invoice_product_id || sel.credit_debit_note_item_id);
@@ -664,27 +674,41 @@ const ccColumns = computed(() => {
 });
 
 /**
- * Calcula el monto prorrateado (en pesos) para un outflow en un CC dado.
+ * Calcula el monto prorrateado (en pesos) para un outflow en un CC dado, con la regla única de reparto
+ * (utils/costCenterAllocation.js): por superficie, o en partes iguales si todos los CC tienen superficie 0.
  * Devuelve null si el CC no está asignado al outflow.
  */
 function getProrationAmount(outflow, ccId) {
-  const ccs = outflow.cost_centers || [];
-  const ccMatch = ccs.find(cc => String(cc.id) === String(ccId));
-  if (!ccMatch) return null;
+  const share = costCenterShare(outflow.cost_centers, ccId);
+  if (share === null) return null;
 
-  const totalSuperficie = ccs.reduce((sum, cc) => sum + (Number(cc.surface) || 0), 0);
-  const superficie = Number(ccMatch.surface) || 0;
   const quantity = Number(outflow.quantity) || 0;
   const unitPrice = Number(outflow.unit_price) || 0;
-
-  let cantidadAsignada;
-  if (totalSuperficie > 0 && superficie > 0) {
-    cantidadAsignada = (superficie / totalSuperficie) * quantity;
-  } else {
-    cantidadAsignada = quantity;
-  }
-  return cantidadAsignada * unitPrice;
+  return share * quantity * unitPrice;
 }
+
+/**
+ * Control del reparto: la suma de las columnas de CC más lo que no tiene CC asignado
+ * debe ser igual al total de las salidas. Si no cuadra, algún monto se está repitiendo o perdiendo.
+ */
+const matrizControl = computed(() => {
+  const columnIds = new Set(ccColumns.value.map(cc => String(cc.value)));
+  let total = 0, assigned = 0, unassigned = 0;
+  sortedOutflowDetails.value.forEach(outflow => {
+    const amount = Number(outflow.unit_price || 0) * Number(outflow.quantity || 0);
+    total += amount;
+    const ccs = outflow.cost_centers || [];
+    if (!ccs.length) {
+      unassigned += amount;
+      return;
+    }
+    ccs.forEach(cc => {
+      if (columnIds.has(String(cc.id))) assigned += getProrationAmount(outflow, cc.id) || 0;
+    });
+  });
+  const difference = total - assigned - unassigned;
+  return { total, assigned, unassigned, difference, ok: Math.abs(difference) < 1 };
+});
 
 // id de centro de costo -> branch_id (catálogo, ya trae branch_id por CC)
 const ccBranchLookup = computed(() => Object.fromEntries((props.cost_centers || []).map(c => [String(c.value), c.branch_id])));
@@ -954,7 +978,8 @@ function editOutflow(outflow) {
       }));
       editCostCenters.value = (data.costCenters || []).map(c => ({
         value: Number(c.id),
-        label: c.name
+        label: c.name,
+        kind: c.kind
       }));
 
       // Construir el objeto de línea de stock asociada para el modal
@@ -1737,7 +1762,7 @@ function copyToAllCards(sourceCardId) {
                               placeholder="Centro de Costo"
                               v-model="selected.cost_center_ids"
                               :close-on-select="false"
-                              :options="props.cost_centers"
+                              :options="optionsForSelection(props.cost_centers, selected.cost_center_ids)"
                               option-label="label"
                               option-value="value"
                               :searchable="true"
@@ -1977,6 +2002,17 @@ function copyToAllCards(sourceCardId) {
                               style="white-space:nowrap;"
                             >
                               ${{ Math.round(ccColumnTotal(cc.value)).toLocaleString('es-ES') }}
+                            </td>
+                          </tr>
+                          <tr :class="matrizControl.ok ? 'table-light' : 'table-danger'" style="font-weight:normal;">
+                            <td :colspan="19 + ccColumns.length" style="white-space:nowrap;">
+                              <i class="fas me-1" :class="matrizControl.ok ? 'fa-check-circle text-success' : 'fa-exclamation-triangle text-danger'"></i>
+                              <strong>Control del reparto:</strong>
+                              columnas de centros de costo ${{ Math.round(matrizControl.assigned).toLocaleString('es-ES') }}
+                              + sin centro de costo ${{ Math.round(matrizControl.unassigned).toLocaleString('es-ES') }}
+                              = ${{ Math.round(matrizControl.assigned + matrizControl.unassigned).toLocaleString('es-ES') }}
+                              <span v-if="matrizControl.ok" class="text-success">· cuadra con el total</span>
+                              <span v-else class="text-danger">· no cuadra con el total: diferencia de ${{ Math.round(matrizControl.difference).toLocaleString('es-ES') }}</span>
                             </td>
                           </tr>
                         </tfoot>
