@@ -28,7 +28,7 @@ class LoginLogController extends Controller
                 });
             })
             ->orderByDesc('logged_in_at')
-            ->paginate(20)
+            ->paginate(50)
             ->withQueryString();
 
         return Inertia::render('LoginLogs', compact('logs', 'term'));

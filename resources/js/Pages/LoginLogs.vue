@@ -1,6 +1,6 @@
 <script setup>
 import AppLayout from '@/Layouts/AppLayout.vue';
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { router } from '@inertiajs/vue3';
 
 const props = defineProps({
@@ -16,6 +16,52 @@ watch(search, (value) => {
         replace: true,
     });
 });
+
+const paginationItems = computed(() => {
+    const current = props.logs.current_page;
+    const last = props.logs.last_page;
+
+    if (last <= 7) {
+        return Array.from({ length: last }, (_, index) => index + 1);
+    }
+
+    let start = Math.max(2, current - 2);
+    let end = Math.min(last - 1, current + 2);
+
+    if (current <= 4) {
+        end = 6;
+    } else if (current >= last - 3) {
+        start = last - 5;
+    }
+
+    const pages = [1];
+
+    if (start > 2) {
+        pages.push('ellipsis-start');
+    }
+
+    for (let page = start; page <= end; page++) {
+        pages.push(page);
+    }
+
+    if (end < last - 1) {
+        pages.push('ellipsis-end');
+    }
+
+    pages.push(last);
+
+    return pages;
+});
+
+const goToPage = (page) => {
+    router.get(route('login-logs.index'), {
+        term: search.value || undefined,
+        page,
+    }, {
+        preserveState: true,
+        preserveScroll: true,
+    });
+};
 
 // Formatear fecha en formato chileno
 const formatDate = (dateStr) => {
@@ -134,48 +180,63 @@ const parseOS = (ua) => {
                 </div>
 
                 <!-- Paginación -->
-                <nav v-if="logs.last_page > 1" class="mt-3">
-                    <ul class="pagination pagination-sm justify-content-center mb-0">
-                        <li 
-                            class="page-item" 
-                            :class="{ disabled: !logs.prev_page_url }"
-                        >
-                            <a 
-                                class="page-link" 
-                                href="#"
-                                @click.prevent="logs.prev_page_url && router.get(logs.prev_page_url)"
+                <div
+                    v-if="logs.total > 0"
+                    class="d-flex flex-column flex-sm-row align-items-center justify-content-between gap-2 mt-3"
+                >
+                    <small class="text-muted">
+                        Mostrando {{ logs.from }}-{{ logs.to }} de {{ logs.total }} registros
+                    </small>
+
+                    <nav v-if="logs.last_page > 1" aria-label="Paginación de accesos">
+                        <ul class="pagination pagination-sm justify-content-center mb-0">
+                            <li
+                                class="page-item"
+                                :class="{ disabled: !logs.prev_page_url }"
                             >
-                                <i class="fas fa-chevron-left"></i>
-                            </a>
-                        </li>
-                        <li 
-                            v-for="page in logs.last_page" 
-                            :key="page" 
-                            class="page-item"
-                            :class="{ active: page === logs.current_page }"
-                        >
-                            <a 
-                                class="page-link" 
-                                href="#"
-                                @click.prevent="router.get(logs.path + '?page=' + page + (search ? '&term=' + search : ''))"
+                                <a
+                                    class="page-link"
+                                    href="#"
+                                    @click.prevent="logs.prev_page_url && goToPage(logs.current_page - 1)"
+                                >
+                                    <i class="fas fa-chevron-left"></i>
+                                </a>
+                            </li>
+
+                            <template v-for="item in paginationItems" :key="item">
+                                <li v-if="typeof item === 'string'" class="page-item disabled">
+                                    <span class="page-link">…</span>
+                                </li>
+                                <li
+                                    v-else
+                                    class="page-item"
+                                    :class="{ active: item === logs.current_page }"
+                                >
+                                    <a
+                                        class="page-link"
+                                        href="#"
+                                        @click.prevent="goToPage(item)"
+                                    >
+                                        {{ item }}
+                                    </a>
+                                </li>
+                            </template>
+
+                            <li
+                                class="page-item"
+                                :class="{ disabled: !logs.next_page_url }"
                             >
-                                {{ page }}
-                            </a>
-                        </li>
-                        <li 
-                            class="page-item" 
-                            :class="{ disabled: !logs.next_page_url }"
-                        >
-                            <a 
-                                class="page-link" 
-                                href="#"
-                                @click.prevent="logs.next_page_url && router.get(logs.next_page_url)"
-                            >
-                                <i class="fas fa-chevron-right"></i>
-                            </a>
-                        </li>
-                    </ul>
-                </nav>
+                                <a
+                                    class="page-link"
+                                    href="#"
+                                    @click.prevent="logs.next_page_url && goToPage(logs.current_page + 1)"
+                                >
+                                    <i class="fas fa-chevron-right"></i>
+                                </a>
+                            </li>
+                        </ul>
+                    </nav>
+                </div>
             </div>
         </div>
     </AppLayout>
