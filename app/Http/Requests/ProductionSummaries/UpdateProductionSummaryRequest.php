@@ -2,10 +2,13 @@
 
 namespace App\Http\Requests\ProductionSummaries;
 
+use App\Models\ProductionSummary;
 use Illuminate\Foundation\Http\FormRequest;
 
 class UpdateProductionSummaryRequest extends FormRequest
 {
+    use ValidatesCostCenterDetail;
+
     public function authorize(): bool
     {
         return true;
@@ -14,9 +17,19 @@ class UpdateProductionSummaryRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'kg_harvested'  => 'required|numeric|min:0',
-            'kg_exported'   => 'nullable|numeric|min:0',
             'observations'  => 'nullable|string',
-        ];
+        ] + $this->detailRules();
+    }
+
+    public function after(): array
+    {
+        return [function ($validator) {
+            $summary = ProductionSummary::find($this->route('id'));
+            if ($validator->errors()->isNotEmpty() || !$summary) {
+                return;
+            }
+
+            $this->validateDetail($validator, 'cost_centers', $this->input('cost_centers'), $summary->variety_id);
+        }];
     }
 }

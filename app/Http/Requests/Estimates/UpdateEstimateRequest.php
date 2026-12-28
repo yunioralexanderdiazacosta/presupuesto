@@ -4,6 +4,7 @@ namespace App\Http\Requests\Estimates;
 
 
 use Illuminate\Foundation\Http\FormRequest;
+use Illuminate\Validation\Rule;
 
 class UpdateEstimateRequest extends FormRequest
 {
@@ -22,10 +23,14 @@ class UpdateEstimateRequest extends FormRequest
      */
     public function rules(): array
     {
+        $seasonId = session('season_id');
+
         return [
-            'estimate_status_id' => 'required|exists:estimate_status,id',
+            'estimate_status_id' => ['required', Rule::exists('estimate_status', 'id')->where('season_id', $seasonId)],
             'kilos_ha' => 'required|integer|min:0',
-            'cost_center_variety_id' => 'required|exists:cost_center_varieties,id',
+            'cost_center_variety_id' => ['required', Rule::exists('cost_center_varieties', 'id')
+                ->where('season_id', $seasonId)
+                ->where('team_id', $this->user()->team_id)],
             'observations' => 'nullable|string'
         ];
     }

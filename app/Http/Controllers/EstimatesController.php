@@ -36,6 +36,7 @@ class EstimatesController extends Controller
             $status = EstimateStatus::create([
                 'name' => trim($request->input('name')),
                 'fruit_id' => $request->input('fruit_id'),
+                'season_id' => $seasonId,
             ]);
 
             if ($copyFromId) {
@@ -83,7 +84,10 @@ class EstimatesController extends Controller
             ->get();
 
         $fruits = Fruit::where('team_id', $user->team_id)->get();
-        $estimate_statuses = EstimateStatus::whereIn('fruit_id', $fruits->pluck('id'))->get();
+        $estimate_statuses = EstimateStatus::whereIn('fruit_id', $fruits->pluck('id'))
+            ->where('season_id', $season_id)
+            ->orderBy('id')
+            ->get();
 
         // Sucursales para el filtro del frontend
         $branches = \App\Models\Branch::where('season_id', $season_id)

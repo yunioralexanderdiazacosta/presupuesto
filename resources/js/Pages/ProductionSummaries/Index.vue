@@ -4,13 +4,14 @@ import { usePage, router } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import Swal from 'sweetalert2';
 import ExportExcelButton from '@/Components/ExportExcelButton.vue';
+import Multiselect from '@vueform/multiselect';
 import axios from 'axios';
+import { allocationShares } from '@/utils/costCenterAllocation';
 
 const page = usePage();
 const varieties       = computed(() => page.props.varieties       || []);
 const summaries       = computed(() => page.props.summaries       || []);
 const fruits          = computed(() => page.props.fruits          || []);
-const surfaceData       = computed(() => page.props.surfaceData       || []);
 const developmentStates = computed(() => page.props.developmentStates || []);
 const productionsList   = ref(page.props.productions || []);
 
@@ -24,12 +25,73 @@ const selectedFruitId  = ref(fruitOptions.value.length ? fruitOptions.value[0].v
 const selectedVarietyId = ref('');
 
 // -- Tabla editable --
-const harvestedInputs    = ref({});
-const exportedInputs     = ref({});
+// Los kilos se ingresan por cuartel (cost_center_variety); el total de la variedad es la suma
+const costCenterVarieties = computed(() => page.props.costCenterVarieties || []);
+const guideKg             = computed(() => page.props.guideKg || {});
+const detailInputs       = ref({});
+const distributeInputs   = ref({});
+const expandedRows       = ref({});
 const netKiloInputs      = ref({});
 const commercialCostInputs = ref({});
 const observationsInputs = ref({});
 const modifiedRows       = ref({});
+
+const savedLines = computed(() => {
+    const map = {};
+    summaries.value.forEach(s => (s.cost_centers || []).forEach(l => { map[l.cost_center_variety_id] = l; }));
+    return map;
+});
+
+function lineValue(ccvId, field) {
+    const input = detailInputs.value[ccvId]?.[field];
+    if (input !== undefined) return input;
+    const saved = Number(savedLines.value[ccvId]?.[`kg_${field}`] || 0);
+    return saved ? parseFloat(saved.toFixed(2)) : '';
+}
+
+function sumLines(lines, field) {
+    const values = lines.filter(l => l[field] !== '');
+    return values.length ? parseFloat(values.reduce((s, l) => s + Number(l[field]), 0).toFixed(2)) : '';
+}
+
+function detailPayload(row) {
+    return row.lines
+        .filter(l => Number(l.harvested) > 0 || Number(l.exported) > 0)
+        .map(l => ({ cost_center_variety_id: l.id, kg_harvested: l.harvested || 0, kg_exported: l.exported || 0 }));
+}
+
+// Cuarteles agrupados por sucursal, con sus subtotales
+function branchGroups(lines) {
+    const groups = new Map();
+    lines.forEach(line => {
+        const key = branchKey(line);
+        if (!groups.has(key)) groups.set(key, { key, name: line.branch, lines: [] });
+        groups.get(key).lines.push(line);
+    });
+    return [...groups.values()].map(group => ({
+        ...group,
+        surface: group.lines.reduce((s, l) => s + Number(l.surface), 0),
+        harvested: sumLines(group.lines, 'harvested'),
+        exported: sumLines(group.lines, 'exported'),
+    }));
+}
+const formatHa = (ha) => Number(ha).toLocaleString('es-CL', { minimumFractionDigits: 2 });
+const formatTotal = (kg) => kg === '' ? '-' : Number(kg).toLocaleString('es-CL', { maximumFractionDigits: 2 });
+const exportRate = (exported, harvested) => Number(harvested) > 0 ? `${Math.round((Number(exported) / Number(harvested)) * 100)}%` : '-';
+const kgPerHa = (kg, ha) => Number(kg) > 0 && Number(ha) > 0 ? Math.round(Number(kg) / Number(ha)).toLocaleString('es-CL') : '-';
+
+// Filtro de sucursal: solo afecta lo que se ve; al guardar siempre se envían todos los cuarteles
+const selectedBranchId = ref('');
+const branchKey = (cuartel) => String(cuartel.branch_id ?? 'none');
+const branchOptions = computed(() => {
+    const branches = new Map();
+    costCenterVarieties.value.forEach(c => branches.set(branchKey(c), c.branch || 'Sin sucursal'));
+    return [
+        { value: '', label: 'Todas las sucursales' },
+        ...[...branches].map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label)),
+    ];
+});
+watch(selectedBranchId, () => { distributeInputs.value = {}; });
 
 // -- Ajustes globales de producción (descuentos / abonos) --
 const discountsInput      = ref([]);   // [ { name: '', amount: 0 }, ... ]
@@ -63,15 +125,55 @@ function formatKg(value) {
     if (isNaN(num) || num === 0) return '';
     return num.toLocaleString('es-CL', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 }
-function updateHarvested(varId, value)  { harvestedInputs.value[varId]  = parseKg(value); markAsModified(varId); }
-function updateExported(varId, value)   { exportedInputs.value[varId]   = parseKg(value); markAsModified(varId); }
+function updateLine(varId, ccvId, field, value) {
+    detailInputs.value[ccvId] = { ...detailInputs.value[ccvId], [field]: parseKg(value) };
+    markAsModified(varId);
+}
+
+// Reparte con los redondeos asignados a los mayores restos, para que la suma sea exactamente el total
+function splitByShares(total, shares) {
+    const cents = Math.round(total * 100);
+    const exact = shares.map(s => cents * s);
+    const units = exact.map(v => Math.floor(v + 1e-6));
+    const missing = cents - units.reduce((s, u) => s + u, 0);
+    exact.map((v, i) => ({ i, rest: v - units[i] }))
+        .sort((a, b) => b.rest - a.rest)
+        .slice(0, missing)
+        .forEach(({ i }) => { units[i]++; });
+    return units.map(u => u / 100);
+}
+
+function updateDistribute(varId, field, value) {
+    distributeInputs.value[varId] = { ...distributeInputs.value[varId], [field]: parseKg(value) };
+}
+
+function distributeByHectares(row) {
+    const totals = distributeInputs.value[row.varId] || {};
+    const shares = allocationShares(row.visibleLines.map(l => l.surface));
+    ['harvested', 'exported'].forEach(field => {
+        if (totals[field] === undefined || totals[field] === '') return;
+        splitByShares(totals[field], shares)
+            .forEach((kg, i) => updateLine(row.varId, row.visibleLines[i].id, field, String(kg).replace('.', ',')));
+    });
+    distributeInputs.value[row.varId] = {};
+}
+
+function fillFromGuides(row) {
+    row.visibleLines.forEach(l => {
+        ['harvested', 'exported'].forEach(field => {
+            const kg = l.guide?.[field] || '';
+            updateLine(row.varId, l.id, field, String(kg).replace('.', ','));
+        });
+    });
+}
 function updateNetKilo(varId, value)    { netKiloInputs.value[varId]    = value; markAsModified(varId); }
 function updateCommercialCost(varId, value) { commercialCostInputs.value[varId] = value; markAsModified(varId); }
 function updateObservation(varId, value){ observationsInputs.value[varId] = value; markAsModified(varId); }
 
 watch(selectedFruitId, () => {
-    harvestedInputs.value    = {};
-    exportedInputs.value     = {};
+    detailInputs.value       = {};
+    distributeInputs.value   = {};
+    expandedRows.value       = {};
     netKiloInputs.value      = {};
     commercialCostInputs.value = {};
     observationsInputs.value = {};
@@ -109,25 +211,39 @@ const varietyOptions = computed(() => {
         .sort((a, b) => a.label.localeCompare(b.label));
 });
 
-const rows = computed(() => {
+// Todas las variedades de la especie, con todos sus cuarteles: es lo que se guarda
+const allRows = computed(() => {
     if (!selectedFruitId.value) return [];
 
     return varieties.value
-        .filter(v => {
-            if (v.fruit_id != selectedFruitId.value) return false;
-            if (selectedVarietyId.value && String(v.id) !== String(selectedVarietyId.value)) return false;
-            return true;
-        })
+        .filter(v => v.fruit_id == selectedFruitId.value)
         .map(v => {
             const summary = summaries.value.find(s => s.variety_id == v.id);
 
-            const currentHarvested = harvestedInputs.value[v.id] !== undefined
-                ? harvestedInputs.value[v.id]
-                : (summary && summary.kg_harvested ? parseFloat(Number(summary.kg_harvested).toFixed(2)) : '');
+            const lines = costCenterVarieties.value
+                .filter(c => String(c.variety_id) === String(v.id))
+                .map(c => ({
+                    ...c,
+                    harvested: lineValue(c.id, 'harvested'),
+                    exported:  lineValue(c.id, 'exported'),
+                    guide:     guideKg.value[c.id] || null,
+                }));
 
-            const currentExported = exportedInputs.value[v.id] !== undefined
-                ? exportedInputs.value[v.id]
-                : (summary && summary.kg_exported ? parseFloat(Number(summary.kg_exported).toFixed(2)) : '');
+            // Resúmenes antiguos sin detalle: se muestra su total hasta que se ingrese por cuartel
+            const needsDetail = !!summary && !summary.cost_centers?.length
+                && !lines.some(l => detailInputs.value[l.id]);
+
+            const visibleLines = selectedBranchId.value
+                ? lines.filter(l => branchKey(l) === String(selectedBranchId.value))
+                : lines;
+
+            // Sin detalle no se sabe cuánto corresponde a cada sucursal
+            const total = (field) => {
+                if (!needsDetail) return sumLines(visibleLines, field);
+                return selectedBranchId.value ? '' : parseFloat(Number(summary[`kg_${field}`] || 0).toFixed(2));
+            };
+            const currentHarvested = total('harvested');
+            const currentExported = total('exported');
 
             const currentObs = observationsInputs.value[v.id] !== undefined
                 ? observationsInputs.value[v.id]
@@ -152,15 +268,17 @@ const rows = computed(() => {
             const exportReturn   = exportedNum > 0 && netKiloNum > 0 ? exportedNum * netKiloNum : 0;
             const commercialDiscount = commercialKg > 0 && commercialCostNum > 0 ? commercialKg * commercialCostNum : 0;
             const estimatedReturn = exportReturn - commercialDiscount;
-            const surface = surfaceData.value
-                    .filter(d => String(d.variety_id) === String(v.id))
-                    .reduce((s, d) => s + Number(d.total_surface), 0);
+            const surface = visibleLines.reduce((s, l) => s + Number(l.surface), 0);
 
             return {
                 id:              summary ? summary.id : null,
                 varId:           v.id,
                 varietyName:     v.name,
                 surface,
+                lines,
+                visibleLines,
+                hasDetail:       lines.some(l => Number(l.harvested) > 0 || Number(l.exported) > 0),
+                needsDetail,
                 harvested:       currentHarvested,
                 exported:        currentExported,
                 netKilo:         currentNetKilo,
@@ -178,9 +296,14 @@ const rows = computed(() => {
         .sort((a, b) => b.surface - a.surface || a.varietyName.localeCompare(b.varietyName));
 });
 
+const rows = computed(() => allRows.value.filter(r =>
+    (!selectedVarietyId.value || String(r.varId) === String(selectedVarietyId.value))
+    && (!selectedBranchId.value || r.visibleLines.length)
+));
+
 // â”€â”€ Contadores â”€â”€
-const countNewRows      = computed(() => rows.value.filter(r => !r.isExisting && r.harvested && r.harvested !== '').length);
-const countModifiedRows = computed(() => rows.value.filter(r => r.isExisting && r.isModified).length);
+const countNewRows      = computed(() => allRows.value.filter(r => !r.isExisting && r.hasDetail).length);
+const countModifiedRows = computed(() => allRows.value.filter(r => r.isExisting && r.isModified).length);
 
 // â”€â”€ KPIs â”€â”€
 const totalHarvested    = computed(() => rows.value.reduce((s, r) => s + (r.harvested ? Number(r.harvested) : 0), 0));
@@ -202,23 +325,27 @@ const returnPerKgHarvested = computed(() => totalHarvested.value > 0 ? totalExpo
 
 // â”€â”€ Guardar â”€â”€
 async function handleSave() {
-    const newRecords = rows.value
-        .filter(r => !r.isExisting && r.harvested && r.harvested !== '')
+    const missing = allRows.value.filter(r => r.isExisting && r.isModified && !detailPayload(r).length);
+    if (missing.length) {
+        Swal.fire('Falta el detalle por cuartel', `Ingresa los kilos por cuartel en: ${missing.map(r => r.varietyName).join(', ')}.`, 'warning');
+        return;
+    }
+
+    const newRecords = allRows.value
+        .filter(r => !r.isExisting && r.hasDetail)
         .map(r => ({
             variety_id:    r.varId,
-            kg_harvested:  r.harvested,
-            kg_exported:   r.exported || 0,
+            cost_centers:  detailPayload(r),
             net_kilo:      r.netKilo || null,
             commercial_cost_per_kg: r.commercialCost || 0,
             observations:  r.observation || '',
         }));
 
-    const modifiedRecords = rows.value
+    const modifiedRecords = allRows.value
         .filter(r => r.isExisting && r.isModified)
         .map(r => ({
             id:           r.id,
-            kg_harvested: r.harvested,
-            kg_exported:  r.exported || 0,
+            cost_centers: detailPayload(r),
             net_kilo:     r.netKilo || null,
             commercial_cost_per_kg: r.commercialCost || 0,
             observations: r.observation || '',
@@ -235,7 +362,7 @@ async function handleSave() {
                 onSuccess: () => resolve(),
                 onError: (errors) => {
                     hasErrors = true;
-                    Swal.fire({ icon: 'error', title: 'Error al guardar', text: errors.error || 'Revisa los datos.', showConfirmButton: true });
+                    Swal.fire({ icon: 'error', title: 'Error al guardar', text: Object.values(errors)[0] || 'Revisa los datos.', showConfirmButton: true });
                     resolve();
                 },
             });
@@ -248,15 +375,14 @@ async function handleSave() {
                 router.post(`/production-summaries/${record.id}/update`, record, {
                     preserveState: true, preserveScroll: true,
                     onSuccess: () => resolve(),
-                    onError: () => { hasErrors = true; Swal.fire({ icon: 'error', title: 'Error al actualizar', showConfirmButton: true }); resolve(); },
+                    onError: (errors) => { hasErrors = true; Swal.fire({ icon: 'error', title: 'Error al actualizar', text: Object.values(errors)[0], showConfirmButton: true }); resolve(); },
                 });
             });
         }
     }
 
     if (!hasErrors) {
-        harvestedInputs.value    = {};
-        exportedInputs.value     = {};
+        detailInputs.value       = {};
         netKiloInputs.value      = {};
         commercialCostInputs.value = {};
         observationsInputs.value = {};
@@ -297,7 +423,7 @@ async function handleSaveAdjustments() {
 // â”€â”€ Eliminar â”€â”€
 function handleDelete(row) {
     if (!row.id) return;
-    Swal.fire({ title: '¿Eliminar este resumen?', text: row.varietyName, icon: 'warning', showCancelButton: true, confirmButtonText: 'SÃ­, eliminar', cancelButtonText: 'Cancelar' })
+    Swal.fire({ title: '¿Eliminar este resumen?', text: `${row.varietyName}: se elimina el resumen completo, incluidos los cuarteles de todas las sucursales.`, icon: 'warning', showCancelButton: true, confirmButtonText: 'Sí, eliminar', cancelButtonText: 'Cancelar' })
         .then(result => {
             if (result.isConfirmed) {
                 router.delete(`/production-summaries/${row.id}/delete`, {
@@ -344,7 +470,10 @@ const excelData = computed(() =>
 );
 const excelFilename = computed(() => {
     const fruta = fruitOptions.value.find(f => String(f.value) === String(selectedFruitId.value))?.label || 'produccion';
-    return `ResumenProduccion_${fruta}.xlsx`;
+    const sucursal = selectedBranchId.value
+        ? branchOptions.value.find(b => String(b.value) === String(selectedBranchId.value))?.label
+        : null;
+    return `ResumenProduccion_${fruta}${sucursal ? '_' + sucursal : ''}.xlsx`;
 });
 </script>
 
@@ -383,12 +512,26 @@ const excelFilename = computed(() => {
                 <div class="alert alert-info border-0 mb-3 py-2">
                     <small>
                         <i class="fas fa-info-circle me-2"></i>
-                        Registra de forma anticipada y simplificada los <strong>kg cosechados</strong> y <strong>kg exportados</strong>
-                        por variedad, sin necesidad de ingresar detalle por cuartel. Ideal para tener un avance rápido de la producción de la temporada.
+                        Registra de forma anticipada y simplificada los <strong>kg cosechados</strong> y <strong>kg exportados</strong>.
+                        Se ingresan <strong>por cuartel</strong> (despliega la variedad) y el total de la variedad es la suma;
+                        el precio se ingresa una sola vez por variedad.
                     </small>
                 </div>
                 <!-- Filtros + botón guardar -->
                 <div class="row g-2 align-items-end mb-3">
+                    <div class="col-md-3">
+                        <label class="form-label fw-bold mb-1">
+                            <i class="fas fa-store me-1"></i> Sucursal
+                        </label>
+                        <Multiselect
+                            v-model="selectedBranchId"
+                            :options="branchOptions"
+                            placeholder="Todas las sucursales"
+                            :searchable="true"
+                            :can-clear="false"
+                            class="multiselect-blue multiselect-branch"
+                        />
+                    </div>
                     <div class="col-md-3">
                         <label class="form-label fw-bold mb-1">
                             <i class="fas fa-seedling me-1"></i> Especie
@@ -398,7 +541,7 @@ const excelFilename = computed(() => {
                             <option v-for="f in fruitOptions" :key="f.value" :value="f.value">{{ f.label }}</option>
                         </select>
                     </div>
-                    <div class="col-md-4">
+                    <div class="col-md-3">
                         <label class="form-label fw-bold mb-1">
                             <i class="fas fa-grape me-1"></i> Variedad
                         </label>
@@ -415,7 +558,13 @@ const excelFilename = computed(() => {
                     </div>
                 </div>
 
-
+                <div v-if="selectedBranchId" class="alert alert-warning py-2 mb-3">
+                    <small>
+                        <i class="fas fa-filter me-2"></i>
+                        Ves solo los cuarteles de esta sucursal (kilos, superficie y retorno). El precio por kilo es de la variedad
+                        completa. Los abonos y descuentos son por especie, así que aquí no se consideran.
+                    </small>
+                </div>
 
                 <!-- KPIs -->
                 <div class="row mb-3 g-2" v-if="rows.length > 0">
@@ -484,7 +633,7 @@ const excelFilename = computed(() => {
                         </div>
                     </div>
                     <!-- KPI Retorno neto (solo si hay ajustes guardados) -->
-                    <template v-if="currentProduction && currentProduction.advances && currentProduction.advances.length > 0">
+                    <template v-if="!selectedBranchId && currentProduction && currentProduction.advances && currentProduction.advances.length > 0">
                         <div class="col">
                             <div class="card h-100 p-1 border" :class="pendingBalance >= 0 ? 'border-success' : 'border-danger'" style="border-width: 2px !important; min-width: 160px;">
                                 <div class="card-body py-2 px-3">
@@ -537,7 +686,9 @@ const excelFilename = computed(() => {
 
                 <!-- Sin variedades -->
                 <div v-else-if="rows.length === 0" class="alert alert-info text-center">
-                    <i class="fas fa-exclamation-triangle me-2"></i>No hay variedades registradas para esta especie en la temporada actual.
+                    <i class="fas fa-exclamation-triangle me-2"></i>
+                    <span v-if="selectedBranchId">No hay variedades de esta especie en la sucursal seleccionada.</span>
+                    <span v-else>No hay variedades registradas para esta especie en la temporada actual.</span>
                 </div>
 
                 <!-- Tabla -->
@@ -562,27 +713,37 @@ const excelFilename = computed(() => {
                             </tr>
                         </thead>
                         <tbody>
-                            <tr v-for="row in rows" :key="row.varId"
-                                :class="{ 'table-success': !row.isExisting && row.harvested, 'table-warning': row.isExisting && row.isModified }">
+                            <template v-for="row in rows" :key="row.varId">
+                            <tr :class="{ 'table-success': !row.isExisting && row.hasDetail, 'table-warning': row.isExisting && row.isModified }">
                                 <td>
-                                    <span v-if="!row.isExisting && row.harvested" class="badge bg-success">Nuevo</span>
+                                    <span v-if="!row.isExisting && row.hasDetail" class="badge bg-success">Nuevo</span>
                                     <span v-else-if="row.isExisting && row.isModified" class="badge bg-warning text-dark">Modificado</span>
                                     <span v-else-if="row.isExisting" class="badge bg-info">Guardado</span>
                                     <span v-else class="badge bg-secondary">Vacío</span>
                                 </td>
-                                <td class="fw-semibold">{{ row.varietyName }}</td>
-                                <td class="text-end">{{ row.surface ? row.surface.toLocaleString('es-CL', { minimumFractionDigits: 2 }) : '-' }}</td>
-                                <td>
-                                    <input type="text" class="form-control form-control-sm text-end" :value="formatKg(row.harvested)"
-                                        @input="updateHarvested(row.varId, $event.target.value)" placeholder="0"
-                                        @blur="$event.target.value = formatKg(row.harvested)"
-                                        :class="{ 'border-warning border-2': row.isExisting && row.isModified, 'border-success border-2': !row.isExisting && row.harvested }" />
+                                <td class="fw-semibold">
+                                    <button type="button" class="btn btn-link btn-sm p-0 text-decoration-none fw-semibold text-start"
+                                        @click="expandedRows[row.varId] = !expandedRows[row.varId]">
+                                        <span class="d-inline-block me-1" :style="{ transform: expandedRows[row.varId] ? 'rotate(90deg)' : 'none' }">&#9656;</span>
+                                        {{ row.varietyName }}
+                                    </button>
+                                    <div class="text-muted fw-normal">
+                                        {{ row.visibleLines.length }}<template v-if="row.visibleLines.length !== row.lines.length"> de {{ row.lines.length }}</template>
+                                        {{ row.lines.length === 1 ? 'cuartel' : 'cuarteles' }}
+                                        <span v-if="row.needsDetail" class="badge bg-danger ms-1">Sin detalle</span>
+                                    </div>
                                 </td>
-                                <td>
-                                    <input type="text" class="form-control form-control-sm text-end" :value="formatKg(row.exported)"
-                                        @input="updateExported(row.varId, $event.target.value)" placeholder="0"
-                                        @blur="$event.target.value = formatKg(row.exported)"
+                                <td class="text-end">{{ row.surface ? row.surface.toLocaleString('es-CL', { minimumFractionDigits: 2 }) : '-' }}</td>
+                                <td v-for="field in ['harvested', 'exported']" :key="field">
+                                    <input v-if="row.visibleLines.length === 1" type="text" class="form-control form-control-sm text-end" :value="formatKg(row[field])"
+                                        @input="updateLine(row.varId, row.visibleLines[0].id, field, $event.target.value)" placeholder="0"
+                                        @blur="$event.target.value = formatKg(row[field])"
                                         :class="{ 'border-warning border-2': row.isExisting && row.isModified, 'border-success border-2': !row.isExisting && row.harvested }" />
+                                    <button v-else type="button" class="form-control form-control-sm text-end bg-body-tertiary"
+                                        @click="expandedRows[row.varId] = true" v-tooltip="'Se ingresa por cuartel'">
+                                        <span v-if="row[field] !== ''">{{ formatKg(row[field]) || '0' }}</span>
+                                        <span v-else class="text-muted">Por cuartel</span>
+                                    </button>
                                 </td>
                                 <td class="text-end fw-bold">
                                     <span v-if="row.exportPct > 0">{{ row.exportPct }}%</span>
@@ -626,6 +787,92 @@ const excelFilename = computed(() => {
                                     </button>
                                 </td>
                             </tr>
+                            <tr v-show="expandedRows[row.varId]">
+                                <td colspan="14" class="p-2" style="--falcon-table-bg-state: transparent; background-color: var(--falcon-body-tertiary-bg);">
+                                    <div class="card border shadow-sm detail-panel">
+                                        <div class="card-header py-2 px-3 d-flex flex-wrap align-items-center justify-content-between gap-2 border-bottom">
+                                            <div>
+                                                <span class="fw-bold fs-9">{{ row.varietyName }}</span>
+                                                <span class="text-muted ms-2">Kilos por cuartel</span>
+                                            </div>
+                                            <div class="d-flex flex-wrap align-items-center gap-2">
+                                                <div v-if="row.visibleLines.length > 1" class="input-group input-group-sm w-auto">
+                                                    <span class="input-group-text fs-10">Repartir total</span>
+                                                    <input v-for="field in ['harvested', 'exported']" :key="field" type="text"
+                                                        class="form-control form-control-sm text-end fs-10" style="width: 110px; flex: none;"
+                                                        :placeholder="field === 'harvested' ? 'Cosechados' : 'Exportados'"
+                                                        :value="formatKg(distributeInputs[row.varId]?.[field])"
+                                                        @input="updateDistribute(row.varId, field, $event.target.value)" />
+                                                    <button type="button" class="btn btn-falcon-default btn-sm fs-10" @click="distributeByHectares(row)">
+                                                        por hectáreas
+                                                    </button>
+                                                </div>
+                                                <button v-if="row.visibleLines.some(l => l.guide)" type="button" class="btn btn-falcon-default btn-sm fs-10" @click="fillFromGuides(row)">
+                                                    <span><i class="fas fa-truck me-1"></i>Traer desde guías</span>
+                                                </button>
+                                            </div>
+                                        </div>
+
+                                        <div v-if="row.needsDetail" class="alert alert-warning rounded-0 border-0 mb-0 py-2 px-3">
+                                            Este resumen aún no tiene detalle. Ingresa los kilos por cuartel o reparte el total.
+                                        </div>
+
+                                        <table class="table table-sm align-middle mb-0 fs-10">
+                                            <thead>
+                                                <tr class="text-muted text-uppercase">
+                                                    <th class="ps-3 fw-semibold">Cuartel</th>
+                                                    <th class="text-end fw-semibold" style="width: 80px">Ha</th>
+                                                    <th class="text-end fw-semibold" style="width: 140px">Kg cosechados</th>
+                                                    <th class="text-end fw-semibold" style="width: 140px">Kg exportados</th>
+                                                    <th class="text-end fw-semibold" style="width: 80px">% Exp.</th>
+                                                    <th class="text-end fw-semibold" style="width: 90px">Kg / ha</th>
+                                                    <th v-show="row.visibleLines.some(l => l.guide)" class="text-end pe-3 fw-semibold" style="width: 260px">En guías</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody v-for="group in branchGroups(row.visibleLines)" :key="group.key">
+                                                <tr class="bg-body-tertiary fw-semibold">
+                                                    <td class="ps-3">
+                                                        <span class="badge" :class="group.name ? 'badge-subtle-primary' : 'badge-subtle-danger'">
+                                                            {{ group.name || 'Sin sucursal' }}
+                                                        </span>
+                                                        <span class="text-muted fw-normal ms-2">{{ group.lines.length }} {{ group.lines.length === 1 ? 'cuartel' : 'cuarteles' }}</span>
+                                                    </td>
+                                                    <td class="text-end">{{ formatHa(group.surface) }}</td>
+                                                    <td class="text-end pe-3">{{ formatTotal(group.harvested) }}</td>
+                                                    <td class="text-end pe-3">{{ formatTotal(group.exported) }}</td>
+                                                    <td class="text-end">{{ exportRate(group.exported, group.harvested) }}</td>
+                                                    <td class="text-end">{{ kgPerHa(group.harvested, group.surface) }}</td>
+                                                    <td v-show="row.visibleLines.some(l => l.guide)"></td>
+                                                </tr>
+                                                <tr v-for="line in group.lines" :key="line.id">
+                                                    <td class="ps-5">
+                                                        <div class="fw-semibold">{{ line.name }}</div>
+                                                        <div v-if="line.detail" class="text-muted fs-11">{{ line.detail }}</div>
+                                                    </td>
+                                                    <td class="text-end text-muted">{{ formatHa(line.surface) }}</td>
+                                                    <td v-for="field in ['harvested', 'exported']" :key="field">
+                                                        <input type="text" class="form-control form-control-sm text-end fs-10" :value="formatKg(line[field])"
+                                                            @input="updateLine(row.varId, line.id, field, $event.target.value)" placeholder="0"
+                                                            @blur="$event.target.value = formatKg(line[field])" />
+                                                    </td>
+                                                    <td class="text-end" :class="{ 'text-danger fw-bold': Number(line.exported) > Number(line.harvested) }">
+                                                        {{ exportRate(line.exported, line.harvested) }}
+                                                    </td>
+                                                    <td class="text-end">{{ kgPerHa(line.harvested, line.surface) }}</td>
+                                                    <td v-show="row.visibleLines.some(l => l.guide)" class="text-end text-muted text-nowrap pe-3">
+                                                        <template v-if="line.guide">
+                                                            <span>Cos. {{ formatTotal(line.guide.harvested) }}</span>
+                                                            <span class="ms-3">Exp. {{ formatTotal(line.guide.exported) }}</span>
+                                                        </template>
+                                                        <span v-else>-</span>
+                                                    </td>
+                                                </tr>
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                </td>
+                            </tr>
+                            </template>
                         </tbody>
                         <tfoot class="table-light fw-bold">
                             <tr>
@@ -643,7 +890,7 @@ const excelFilename = computed(() => {
                                 <td colspan="2"></td>
                             </tr>
                             <!-- Filas de ajuste global (descuento / abono) -->
-                            <template v-if="currentProduction && (Number(currentProduction.discount) > 0 || Number(currentProduction.advance) > 0)">
+                            <template v-if="!selectedBranchId && currentProduction && (Number(currentProduction.discount) > 0 || Number(currentProduction.advance) > 0)">
                                 <tr v-if="Number(currentProduction.discount) > 0" class="table-danger">
                                     <td colspan="11" class="text-end text-danger small">(-) Descuento global:</td>
                                     <td class="text-end text-danger fw-bold">- USD {{ Number(currentProduction.discount).toLocaleString('en-US', { minimumFractionDigits: 0, maximumFractionDigits: 0 }) }}</td>
@@ -780,3 +1027,27 @@ const excelFilename = computed(() => {
         </div>
     </div>
 </template>
+
+<style>
+/* Mismo alto y letra que los selects form-select-sm de al lado */
+.multiselect.multiselect-branch {
+    --ms-font-size: 0.875rem;
+    --ms-line-height: 1.5;
+    --ms-py: 0.1875rem;
+    --ms-px: 0.75rem;
+    --ms-option-font-size: 0.875rem;
+    --ms-option-py: 0.25rem;
+    min-height: calc(1.5em + 0.375rem + 2px);
+    font-size: 0.875rem;
+}
+.multiselect.multiselect-branch .multiselect-search input {
+    font-size: 0.875rem;
+}
+.detail-panel {
+    max-width: 1100px;
+}
+.detail-panel .table > :not(caption) > * > * {
+    padding-top: 0.35rem;
+    padding-bottom: 0.35rem;
+}
+</style>

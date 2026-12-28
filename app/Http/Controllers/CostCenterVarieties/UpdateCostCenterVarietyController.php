@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\FormCostCenterVarietyRequest;
 use App\Models\CostCenter;
 use App\Models\CostCenterVariety;
+use App\Models\ProductionSummaryCostCenter;
 use Illuminate\Validation\ValidationException;
 
 use App\Traits\CheckSeasonLocked;
@@ -24,6 +25,13 @@ class UpdateCostCenterVarietyController extends Controller
         if ($newTotal > $costCenter->surface) {
             throw ValidationException::withMessages([
                 'surface' => "La suma de superficies ({$newTotal} ha) supera la superficie total del cuartel ({$costCenter->surface} ha).",
+            ]);
+        }
+
+        if ((int) $request->variety_id !== (int) $costCenterVariety->variety_id
+            && ProductionSummaryCostCenter::where('cost_center_variety_id', $costCenterVariety->id)->exists()) {
+            throw ValidationException::withMessages([
+                'variety_id' => 'No se puede cambiar la variedad: tiene kilos registrados en el Ingreso Rápido de Producción.',
             ]);
         }
 

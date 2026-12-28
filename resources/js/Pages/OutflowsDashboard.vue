@@ -218,7 +218,7 @@ const t = computed(() => isEnglish.value ? {
     costoKiloCosechaSubtitle: 'Harvest Level 1 / Estimated Kilos',
     // Gráficos
     chartLevel2Bar: 'Classification by Level 2',
-    chartLevel2Table: 'Detailed Summary by Level 2',
+    chartLevel2Table: 'Detailed Summary by Level 2 (from outflows and payroll)',
     colLevel1: 'Level 1',
     colLevel2: 'Level 2',
     colTotal: 'Total Amount',
@@ -285,7 +285,7 @@ const t = computed(() => isEnglish.value ? {
     costoKiloCosechaSubtitle: 'Level 1 Cosecha / Kilos Estimados',
     // Gráficos
     chartLevel2Bar: 'Clasificación por Nivel 2',
-    chartLevel2Table: 'Resumen Detallado por Nivel 2',
+    chartLevel2Table: 'Resumen Detallado por Nivel 2 (desde consumos y remuneraciones)',
     colLevel1: 'Nivel 1',
     colLevel2: 'Nivel 2',
     colTotal: 'Monto Total',
@@ -616,8 +616,8 @@ const groupedByCategory = computed(() => {
     const totalAll = props.byLevel2.data.reduce((a, b) => a + b, 0);
     const groups = {};
     props.byLevel2.labels.forEach((label, i) => {
-        // Extraer nombre base: quitar prefijos como "cos. ", "adm. ", "admin. ", etc.
-        const baseName = label.replace(/^(cos\.?|adm\.?|admin\.?)\s*/i, '').trim().toLowerCase();
+        // Extraer nombre base: quitar prefijos como "cos. ", "adm. ", "admin. ", "gral. ", etc.
+        const baseName = label.replace(/^(cos\.?|adm\.?|admin\.?|gral\.?)\s*/i, '').replace(/\s+/g, ' ').trim().toLowerCase();
         const displayName = baseName.charAt(0).toUpperCase() + baseName.slice(1);
         if (!groups[baseName]) groups[baseName] = { name: displayName, items: [], subtotal: 0 };
         groups[baseName].items.push({

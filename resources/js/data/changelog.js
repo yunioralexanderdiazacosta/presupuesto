@@ -7,6 +7,51 @@
 
 export const changelog = [
   {
+    fecha: '2026-12-27',
+    titulo: 'Utilidad / Pérdida — Sucursal, remuneraciones y ajustes',
+    items: [
+      'Nuevo selector de sucursal: muestra ingresos, costos, administración y superficie de cada una.',
+      'Las remuneraciones (tarjas, bonos y horas extra) ahora se incluyen en los costos.',
+      'Los abonos y descuentos ya no modifican el resultado, porque son solo movimientos de dinero.',
+    ]
+  },
+  {
+    fecha: '2026-12-27',
+    titulo: 'Utilidad / Pérdida — Combustible incluido en los costos',
+    items: [
+      'Los consumos registrados en el módulo de combustible ahora se suman a los costos de sus cuarteles. Antes quedaban fuera.',
+    ]
+  },
+  {
+    fecha: '2026-12-27',
+    titulo: 'Producción — Kilos por cuartel en el Ingreso Rápido',
+    items: [
+      'En Ingreso Rápido de Producción puedes filtrar por sucursal para ver e ingresar solo sus cuarteles.',
+      'Los kilos cosechados y exportados se ingresan ahora por cuartel, lo que permite saber a qué sucursal pertenecen. El total de cada variedad se calcula solo.',
+      'Puedes repartir un total por hectáreas o traer los kilos desde las guías de despacho, y revisarlos antes de guardar.',
+      'Los registros que ya estaban cargados se repartieron entre sus cuarteles según las hectáreas, sin cambiar los totales.',
+      'No se puede eliminar ni cambiar la variedad de un cuartel que ya tiene kilos registrados.',
+      'Solo se pueden editar o eliminar resúmenes de tu equipo y de la temporada activa, y no si está bloqueada.',
+    ]
+  },
+  {
+    fecha: '2026-12-27',
+    titulo: 'Estimaciones — Nombres separados por temporada',
+    items: [
+      'La lista de nombres de estimación ahora muestra solo los de la temporada activa, en Estimaciones y en Análisis de Producción.',
+      'Puedes usar el mismo nombre en temporadas distintas. Los nombres que tenían datos en dos temporadas quedaron separados, sin perder kilos.',
+      'Solo se pueden editar o eliminar estimaciones de tu equipo y de la temporada activa.',
+    ]
+  },
+  {
+    fecha: '2026-12-27',
+    titulo: 'Dashboard de Salidas — Resumen Detallado por Nivel 2',
+    items: [
+      'El título de la tabla Resumen Detallado por Nivel 2 ahora indica que sus montos vienen de los consumos y las remuneraciones.',
+      'En la vista por Categoría, los gastos generales (gral.) ahora se suman a su categoría: por ejemplo, gral. mano de obra queda dentro de Mano de obra.',
+    ]
+  },
+  {
     fecha: '2026-12-21',
     titulo: 'Salidas y Remuneraciones — Reparto corregido entre centros de costo',
     items: [

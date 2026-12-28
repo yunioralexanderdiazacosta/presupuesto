@@ -12,10 +12,12 @@ use App\Traits\CheckSeasonLocked;
 class UpdateEstimateController extends Controller
 {
     use CheckSeasonLocked;
-    public function __invoke($id, \Illuminate\Http\Request $request)
+    public function __invoke($id, UpdateEstimateRequest $request)
     {
         $this->abortIfSeasonLocked();
-        $estimate = Estimate::find($id);
+        $estimate = Estimate::where('team_id', Auth::user()->team_id)
+            ->where('season_id', session('season_id'))
+            ->find($id);
 
         if (!$estimate) {
             return response()->json(['error' => 'Estimación no encontrada.'], 404);

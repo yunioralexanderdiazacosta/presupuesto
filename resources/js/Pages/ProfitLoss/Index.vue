@@ -1,8 +1,9 @@
 <script setup>
 import { ref, computed, onMounted, nextTick, watch } from 'vue';
-import { usePage } from '@inertiajs/vue3';
+import { usePage, router } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import ExportExcelButton from '@/Components/ExportExcelButton.vue';
+import Multiselect from '@vueform/multiselect';
 import axios from 'axios';
 import Swal from 'sweetalert2';
 
@@ -16,13 +17,22 @@ const props = defineProps({
     income: Object,
     costs: Array,
     surfaces: Array,
-    totalDiscountsUsd: { type: Number, default: 0 },
-    totalAdvancesUsd:  { type: Number, default: 0 },
+    branches: { type: Array, default: () => [] },
+    activeBranchId: { type: String, default: '' },
 });
 
 // ── Filtros ──
 const selectedFruitId = ref('');
 const includeInvestments = ref(false);
+
+// La sucursal se filtra en el servidor; el resto de los filtros se conserva
+const selectedBranchId = ref(props.activeBranchId);
+const branchOptions = computed(() => [{ value: '', label: 'Todas las sucursales' }, ...props.branches]);
+watch(selectedBranchId, (value) => {
+    router.get(route('profit-loss.index'), value ? { branch_id: value } : {}, {
+        preserveState: true, preserveScroll: true, replace: true,
+    });
+});
 
 
 
@@ -250,11 +260,7 @@ const totalCommercialCost = computed(() => allRows.value.reduce((s, r) => s + r.
 const plIncome = computed(() => totalIncome.value);
 const plTotalCost = computed(() => totalCostProduccion.value + totalCostAdmin.value + totalCostExtras.value);
 const plNetAfterCommercial = computed(() => plIncome.value - totalCommercialCost.value);
-const plNetAfterCommercialAdjusted = computed(() => plNetAfterCommercial.value + adjustedAdvances.value - adjustedDiscounts.value);
 const plProfit = computed(() => plIncome.value - totalCommercialCost.value - plTotalCost.value);
-const adjustedDiscounts = computed(() => convertIncome(props.totalDiscountsUsd));
-const adjustedAdvances  = computed(() => convertIncome(props.totalAdvancesUsd));
-const plResultadoFinal  = computed(() => plNetAfterCommercialAdjusted.value - plTotalCost.value);
 const plCostPerKg = computed(() => totalKgHarvested.value > 0 ? (totalCostProduccion.value + totalCostAdmin.value) / totalKgHarvested.value : 0);
 const plIncomePerKg = computed(() => totalKgHarvested.value > 0 ? plIncome.value / totalKgHarvested.value : 0);
 const plCommercialPerKg = computed(() => totalKgHarvested.value > 0 ? totalCommercialCost.value / totalKgHarvested.value : 0);
@@ -376,6 +382,17 @@ watch(allRows, () => setupCollapseChevron());
             <div class="card-body bg-body-tertiary">
                 <!-- Filtros -->
                 <div class="d-flex align-items-center gap-2 flex-wrap mb-3">
+                    <span class="fw-bold small"><i class="fas fa-store me-1"></i>Sucursal</span>
+                    <div style="width: 240px;">
+                        <Multiselect
+                            v-model="selectedBranchId"
+                            :options="branchOptions"
+                            :searchable="true"
+                            :can-clear="false"
+                            class="multiselect-sm multiselect-blue"
+                        />
+                    </div>
+                    <div class="vr" style="height: 20px;"></div>
                     <span class="fw-bold small"><i class="fas fa-layer-group me-1"></i>Producción</span>
 
                     <!-- Checkbox Administración -->
@@ -430,25 +447,11 @@ watch(allRows, () => setupCollapseChevron());
                             </div>
                         </div>
                     </div>
-                    <div class="col" v-if="adjustedDiscounts > 0 || adjustedAdvances > 0">
-                        <div class="card h-100 p-1 border border-secondary">
-                            <div class="card-body py-2 px-3">
-                                <div v-if="adjustedDiscounts > 0" class="d-flex justify-content-between" style="font-size:0.75rem;">
-                                    <span class="text-muted">(-) Descuentos</span>
-                                    <span class="text-danger fw-semibold">{{ currencyPrefix }}{{ formatMoney(adjustedDiscounts) }}</span>
-                                </div>
-                                <div v-if="adjustedAdvances > 0" class="d-flex justify-content-between" style="font-size:0.75rem;">
-                                    <span class="text-muted">(+) Abonos</span>
-                                    <span class="text-success fw-semibold">{{ currencyPrefix }}{{ formatMoney(adjustedAdvances) }}</span>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
                     <div class="col">
-                        <div class="card h-100 p-1 border" :class="plNetAfterCommercialAdjusted >= 0 ? 'border-success' : 'border-warning'">
+                        <div class="card h-100 p-1 border" :class="plNetAfterCommercial >= 0 ? 'border-success' : 'border-warning'">
                             <div class="card-body py-2 px-3 text-center">
                                 <div class="text-muted small">Retorno Neto Productor</div>
-                                <div class="fs-8 fw-bold" :class="plNetAfterCommercialAdjusted >= 0 ? 'text-success' : 'text-warning'">{{ currencyPrefix }}{{ formatMoney(plNetAfterCommercialAdjusted) }}</div>
+                                <div class="fs-8 fw-bold" :class="plNetAfterCommercial >= 0 ? 'text-success' : 'text-warning'">{{ currencyPrefix }}{{ formatMoney(plNetAfterCommercial) }}</div>
                             </div>
                         </div>
                     </div>
@@ -459,16 +462,6 @@ watch(allRows, () => setupCollapseChevron());
                                     <small class="text-muted">(Prod.{{ incluirAdmin && adminState ? ' + Admin' : '' }}{{ extraStates.filter(s => selectedExtraStates[s.value]).map(s => ' + ' + s.label).join('') }})</small>
                                 </div>
                                 <div class="fs-8 fw-bold text-danger">{{ currencyPrefix }}{{ formatMoney(plTotalCost) }}</div>
-                            </div>
-                        </div>
-                    </div>
-                    <div class="col" v-if="adjustedDiscounts > 0 || adjustedAdvances > 0">
-                        <div class="card h-100 p-1" :class="plResultadoFinal >= 0 ? 'border border-success' : 'border border-danger'" style="border-width:2px !important;">
-                            <div class="card-body py-2 px-3 text-center">
-                                <div class="text-muted small fw-semibold">Resultado Final</div>
-                                <div class="fs-8 fw-bold" :class="plResultadoFinal >= 0 ? 'text-success' : 'text-danger'">
-                                    {{ currencyPrefix }}{{ formatMoney(plResultadoFinal) }}
-                                </div>
                             </div>
                         </div>
                     </div>
@@ -666,20 +659,8 @@ watch(allRows, () => setupCollapseChevron());
                                         <td class="ps-3 fw-semibold">= Retorno Exportación</td>
                                         <td class="text-end pe-3 fw-semibold" :class="plNetAfterCommercial >= 0 ? 'text-success' : 'text-warning'">{{ currencyPrefix }}{{ formatMoney(plNetAfterCommercial) }}</td>
                                     </tr>
-                                    <tr v-if="adjustedDiscounts > 0">
-                                        <td class="ps-3">(-) Descuentos</td>
-                                        <td class="text-end pe-3 text-danger">{{ currencyPrefix }}{{ formatMoney(adjustedDiscounts) }}</td>
-                                    </tr>
-                                    <tr v-if="adjustedAdvances > 0">
-                                        <td class="ps-3">(+) Abonos</td>
-                                        <td class="text-end pe-3 text-success">{{ currencyPrefix }}{{ formatMoney(adjustedAdvances) }}</td>
-                                    </tr>
-                                    <tr v-if="adjustedDiscounts > 0 || adjustedAdvances > 0" class="border-top" :class="plNetAfterCommercialAdjusted >= 0 ? 'table-success' : 'table-warning'">
-                                        <td class="ps-3 fw-semibold">= Retorno Neto Productor</td>
-                                        <td class="text-end pe-3 fw-semibold" :class="plNetAfterCommercialAdjusted >= 0 ? 'text-success' : 'text-warning'">{{ currencyPrefix }}{{ formatMoney(plNetAfterCommercialAdjusted) }}</td>
-                                    </tr>
                                     <tr>
-                                        <td class="ps-3">(-) Costos de Producción</td>
+                                        <td class="ps-3">(-) Costos de Producción <small class="text-muted">(consumos y remuneraciones)</small></td>
                                         <td class="text-end pe-3 text-danger">{{ currencyPrefix }}{{ formatMoney(totalCostProduccion) }}</td>
                                     </tr>
                                     <tr v-if="incluirAdmin && adminState">
@@ -690,10 +671,10 @@ watch(allRows, () => setupCollapseChevron());
                                         <td class="ps-3">(-) Costos {{ state.label }}</td>
                                         <td class="text-end pe-3 text-danger">{{ currencyPrefix }}{{ formatMoney(convertCost(costByDevType(state.value))) }}</td>
                                     </tr>
-                                    <tr class="border-top border-2" :class="plResultadoFinal >= 0 ? 'table-primary' : 'table-warning'">
+                                    <tr class="border-top border-2" :class="plProfit >= 0 ? 'table-primary' : 'table-warning'">
                                         <td class="ps-3 fw-bold">= Utilidad Neta</td>
-                                        <td class="text-end pe-3 fw-bold" :class="plResultadoFinal >= 0 ? 'text-primary' : 'text-warning'">
-                                            {{ currencyPrefix }}{{ formatMoney(plResultadoFinal) }}
+                                        <td class="text-end pe-3 fw-bold" :class="plProfit >= 0 ? 'text-primary' : 'text-warning'">
+                                            {{ currencyPrefix }}{{ formatMoney(plProfit) }}
                                         </td>
                                     </tr>
                                     <tr class="table-light"><td colspan="2" class="py-1"></td></tr>
@@ -732,7 +713,9 @@ watch(allRows, () => setupCollapseChevron());
 
                 <!-- Sin datos -->
                 <div v-if="allRows.length === 0" class="alert alert-info text-center">
-                    <i class="fas fa-info-circle me-2"></i>No hay datos para la temporada actual. Asegúrate de tener costos y producción ingresados.
+                    <i class="fas fa-info-circle me-2"></i>
+                    <span v-if="selectedBranchId">No hay datos para la sucursal seleccionada.</span>
+                    <span v-else>No hay datos para la temporada actual. Asegúrate de tener costos y producción ingresados.</span>
                 </div>
             </div>
         </div>

@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\ProductionSummary;
-use App\Models\Production;
+use App\Models\Contract;
 use App\Models\CostCenterVariety;
 use App\Models\Variety;
 use App\Models\Fruit;
@@ -29,30 +29,17 @@ class ProfitLossController extends Controller
         $adminUser = \App\Models\User::where('team_id', $team_id)->role('Admin')->first();
         $dollarPrice = (float) ($adminUser?->dollar_price ?? 970);
 
+        $branch_id = request('branch_id') === 'none' ? 'none' : ((int) request('branch_id') ?: null);
+
         try {
             $fruits = $this->getFruits($season_id, $team_id);
-            $devStates = $this->getDevelopmentStates($season_id, $team_id);
+            $devStates = $this->getDevelopmentStates($season_id, $team_id, $branch_id);
             $varieties = $this->getVarieties($season_id, $team_id);
-            $income = $this->getIncomeData($season_id, $team_id);
-            $costs = $this->getCostsByVariety($season_id, $team_id);
-            $surfaces = $this->getSurfaces($season_id, $team_id);
-            $adminShares = $this->getAdminShares($season_id, $team_id);
-
-            $productions = Production::where('season_id', $season_id)
-                ->where('team_id', $team_id)
-                ->with('advances')
-                ->get();
-            $totalDiscountsUsd = 0;
-            $totalAdvancesUsd  = 0;
-            foreach ($productions as $prod) {
-                foreach ($prod->advances as $adv) {
-                    if ($adv->type === 'discount') {
-                        $totalDiscountsUsd += (float) $adv->amount;
-                    } else {
-                        $totalAdvancesUsd += (float) $adv->amount;
-                    }
-                }
-            }
+            $income = $this->getIncomeData($season_id, $team_id, $branch_id);
+            $costs = $this->getCostsByVariety($season_id, $team_id, $branch_id);
+            $surfaces = $this->getSurfaces($season_id, $team_id, $branch_id);
+            $adminShares = $this->getAdminShares($season_id, $team_id, $branch_id);
+            $branches = $this->getBranches($season_id);
         } catch (\Exception $e) {
             Log::error('ProfitLoss: ' . $e->getMessage());
             $fruits = [];
@@ -62,8 +49,7 @@ class ProfitLossController extends Controller
             $costs = [];
             $surfaces = [];
             $adminShares = [];
-            $totalDiscountsUsd = 0;
-            $totalAdvancesUsd  = 0;
+            $branches = [];
         }
 
         return Inertia::render('ProfitLoss/Index', [
@@ -76,8 +62,8 @@ class ProfitLossController extends Controller
             'costs'       => $costs,
             'surfaces'    => $surfaces,
             'adminShares' => $adminShares,
-            'totalDiscountsUsd' => $totalDiscountsUsd,
-            'totalAdvancesUsd'  => $totalAdvancesUsd,
+            'branches'    => $branches,
+            'activeBranchId' => (string) $branch_id,
         ]);
     }
 
@@ -95,24 +81,21 @@ class ProfitLossController extends Controller
             ->toArray();
     }
 
-    private function getDevelopmentStates($season_id, $team_id)
+    private function getDevelopmentStates($season_id, $team_id, $branch_id = null)
     {
         // IDs desde CostCenterVariety
-        $idsFromCCV = CostCenterVariety::where('season_id', $season_id)
-            ->where('team_id', $team_id)
+        $idsFromCCV = $this->filterBranchByCostCenter(
+            CostCenterVariety::where('season_id', $season_id)->where('team_id', $team_id),
+            $branch_id
+        )
             ->whereNotNull('development_state_id')
             ->distinct()
             ->pluck('development_state_id');
 
-        // IDs desde CostCenters vinculados a outflows del equipo/temporada
-        $idsFromCC = DB::table('cost_centers as cc')
-            ->join('outflow_cost_center as occ', 'cc.id', '=', 'occ.cost_center_id')
-            ->join('outflows as o', 'occ.outflow_id', '=', 'o.id')
-            ->where('o.season_id', $season_id)
-            ->where('o.team_id', $team_id)
-            ->whereNotNull('cc.development_state_id')
-            ->distinct()
-            ->pluck('cc.development_state_id');
+        // IDs desde CostCenters con consumos o remuneraciones
+        $idsFromCC = collect($this->getCostCenterAmounts($season_id, $team_id, $branch_id))
+            ->pluck('development_state_id')
+            ->filter();
 
         $allIds = $idsFromCCV->merge($idsFromCC)->unique();
 
@@ -148,11 +131,33 @@ class ProfitLossController extends Controller
             ->toArray();
     }
 
-    private function getIncomeData($season_id, $team_id)
+    private function getIncomeData($season_id, $team_id, $branch_id = null)
     {
-        return ProductionSummary::whereHas('production', function ($q) use ($season_id, $team_id) {
+        $summaries = ProductionSummary::whereHas('production', function ($q) use ($season_id, $team_id) {
                 $q->where('season_id', $season_id)->where('team_id', $team_id);
-            })->get()
+            })->get();
+
+        // Con sucursal, los kilos salen del detalle por cuartel; el precio es el de la variedad
+        if ($branch_id) {
+            $branchKg = $this->filterBranch(
+                DB::table('production_summary_cost_centers as d')
+                    ->join('cost_center_varieties as ccv', 'd.cost_center_variety_id', '=', 'ccv.id')
+                    ->join('cost_centers as cc', 'ccv.cost_center_id', '=', 'cc.id')
+                    ->whereIn('d.production_summary_id', $summaries->pluck('id')),
+                $branch_id
+            )
+                ->selectRaw('d.production_summary_id as id, SUM(d.kg_harvested) as harvested, SUM(d.kg_exported) as exported')
+                ->groupBy('d.production_summary_id')
+                ->get()
+                ->keyBy('id');
+
+            $summaries = $summaries->whereIn('id', $branchKg->keys()->all())->each(function ($ps) use ($branchKg) {
+                $ps->kg_harvested = $branchKg[$ps->id]->harvested;
+                $ps->kg_exported = $branchKg[$ps->id]->exported;
+            });
+        }
+
+        return $summaries
             ->map(function ($ps) {
                 $exported = (float) ($ps->kg_exported ?? 0);
                 $harvested = (float) ($ps->kg_harvested ?? 0);
@@ -179,168 +184,174 @@ class ProfitLossController extends Controller
     }
 
     /**
-     * Costos por variedad prorrateados:
-     * 1. Outflow → CCs (por superficie del CC / total superficie CCs del outflow)
-     * 2. CC → CCVs (por superficie CCV / total superficie CCVs del CC)
-     * 3. CCs sin CCVs (ej: Admin) → prorrateados a todas las variedades por superficie
+     * Costo imputado a cada centro de costo (consumos más remuneraciones), ya repartido por superficie
+     * entre los CC de cada registro. Con sucursal, solo sus centros de costo.
+     *
+     * @return array<int, array{development_state_id:int|null, total:float, no_inv:float}>
      */
-    private function getCostsByVariety($season_id, $team_id)
+    private function getCostCenterAmounts($season_id, $team_id, $branch_id = null): array
     {
-        // Subquery: superficie total y cantidad de CC por outflow (prorrateo 1, regla única de reparto)
-        $surfaceTotals = CostCenterAllocation::totalsSubquery('outflow_cost_center', 'outflow_id');
-        $ccShare = CostCenterAllocation::shareSql('cc.surface', 'st');
+        $rows = $this->getOutflowRows($season_id, $team_id)
+            ->concat($this->getPayrollRows($season_id, $team_id));
 
-        // Subquery: superficie total de CCVs por CC (prorrateo 2)
-        $ccvTotals = DB::table('cost_center_varieties')
-            ->where('season_id', $season_id)
-            ->where('team_id', $team_id)
-            ->select('cost_center_id', DB::raw('SUM(surface) as total_ccv_surface'))
-            ->groupBy('cost_center_id');
+        $costCenters = $this->filterBranch(
+            DB::table('cost_centers')->whereIn('id', $rows->pluck('cost_center_id')->unique()),
+            $branch_id
+        )->get(['id', 'development_state_id'])->keyBy('id');
 
-        // ── Query 1: CCs CON CCVs (producción, año X, etc.) ──
-        $costsWithCCV = DB::table('outflows as o')
-            ->join('outflow_cost_center as occ', 'o.id', '=', 'occ.outflow_id')
-            ->join('cost_centers as cc', 'occ.cost_center_id', '=', 'cc.id')
-            ->join('cost_center_varieties as ccv', function ($join) use ($season_id, $team_id) {
-                $join->on('cc.id', '=', 'ccv.cost_center_id')
-                    ->where('ccv.season_id', '=', $season_id)
-                    ->where('ccv.team_id', '=', $team_id);
-            })
-            ->leftJoin('operations as op', 'o.operation_id', '=', 'op.id')
-            ->leftJoin('invoice_products as ip', 'o.invoice_product_id', '=', 'ip.id')
-            ->leftJoin('credit_debit_note_items as cdni', 'o.credit_debit_note_item_id', '=', 'cdni.id')
-            ->leftJoinSub($surfaceTotals, 'st', function ($join) {
-                $join->on('o.id', '=', 'st.outflow_id');
-            })
-            ->leftJoinSub($ccvTotals, 'ccvt', function ($join) {
-                $join->on('cc.id', '=', 'ccvt.cost_center_id');
-            })
-            ->where('o.season_id', $season_id)
-            ->where('o.team_id', $team_id)
-            ->whereNull('o.fuel_outflow_id')
-            ->selectRaw("
-                ccv.variety_id,
-                ccv.development_state_id,
-                COALESCE(SUM(
-                    CASE
-                        WHEN COALESCE(ccvt.total_ccv_surface, 0) > 0 THEN
-                            {$ccShare} *
-                            (ccv.surface / ccvt.total_ccv_surface) *
-                            o.quantity * COALESCE(ip.unit_price, cdni.unit_price, 0)
-                        ELSE 0
-                    END
-                ), 0) as cost_total,
-                COALESCE(SUM(
-                    CASE WHEN LOWER(COALESCE(op.name, '')) NOT LIKE '%inversion%' THEN
-                        CASE
-                            WHEN COALESCE(ccvt.total_ccv_surface, 0) > 0 THEN
-                                {$ccShare} *
-                                (ccv.surface / ccvt.total_ccv_surface) *
-                                o.quantity * COALESCE(ip.unit_price, cdni.unit_price, 0)
-                            ELSE 0
-                        END
-                    ELSE 0 END
-                ), 0) as cost_no_inv
-            ")
-            ->groupBy('ccv.variety_id', 'ccv.development_state_id')
-            ->get();
+        $amounts = [];
+        foreach ($rows as $row) {
+            if (!$costCenter = $costCenters->get($row->cost_center_id)) {
+                continue;
+            }
+            $amounts[$costCenter->id] ??= ['development_state_id' => $costCenter->development_state_id, 'total' => 0.0, 'no_inv' => 0.0];
+            $amounts[$costCenter->id]['total'] += (float) $row->total;
+            $amounts[$costCenter->id]['no_inv'] += (float) $row->no_inv;
+        }
 
-        // ── Query 2: Admin → misma lógica que OutflowsDashboard ──
-        // Identificar dev_states de administración por nombre
-        $adminDevStateIds = DB::table('development_states')
-            ->whereRaw("LOWER(REPLACE(name, 'ó', 'o')) LIKE '%administracion%'")
-            ->pluck('id');
+        return $amounts;
+    }
 
-        // Subconsulta superficie total y cantidad de CC por outflow (regla única de reparto)
-        $surfaceTotalsAdmin = CostCenterAllocation::totalsSubquery('outflow_cost_center', 'outflow_id');
-        $adminShare = CostCenterAllocation::shareSql('cc.surface', 'st');
+    /** Consumos por centro de costo (incluye combustible, que también se registra en outflows) */
+    private function getOutflowRows($season_id, $team_id)
+    {
+        $share = CostCenterAllocation::shareSql('cc.surface', 'st');
+        $amount = "o.quantity * COALESCE(ip.unit_price, cdni.unit_price, 0) * {$share}";
 
-        $costsWithoutCCV = DB::table('outflows as o')
+        return DB::table('outflows as o')
             ->join('outflow_cost_center as occ', 'o.id', '=', 'occ.outflow_id')
             ->join('cost_centers as cc', 'occ.cost_center_id', '=', 'cc.id')
             ->leftJoin('operations as op', 'o.operation_id', '=', 'op.id')
             ->leftJoin('invoice_products as ip', 'o.invoice_product_id', '=', 'ip.id')
             ->leftJoin('credit_debit_note_items as cdni', 'o.credit_debit_note_item_id', '=', 'cdni.id')
-            ->leftJoinSub($surfaceTotalsAdmin, 'st', function ($join) {
-                $join->on('o.id', '=', 'st.outflow_id');
-            })
+            ->leftJoinSub(CostCenterAllocation::totalsSubquery('outflow_cost_center', 'outflow_id'), 'st', 'o.id', '=', 'st.outflow_id')
             ->where('o.season_id', $season_id)
             ->where('o.team_id', $team_id)
-            ->whereIn('cc.development_state_id', $adminDevStateIds)
             ->selectRaw("
-                cc.development_state_id,
-                COALESCE(SUM(
-                    o.quantity * COALESCE(ip.unit_price, cdni.unit_price, 0) * {$adminShare}
-                ), 0) as cost_total,
-                COALESCE(SUM(
-                    CASE WHEN LOWER(COALESCE(op.name, '')) NOT LIKE '%inversion%' THEN
-                        o.quantity * COALESCE(ip.unit_price, cdni.unit_price, 0) * {$adminShare}
-                    ELSE 0 END
-                ), 0) as cost_no_inv
+                occ.cost_center_id,
+                COALESCE(SUM({$amount}), 0) as total,
+                COALESCE(SUM(CASE WHEN LOWER(COALESCE(op.name, '')) NOT LIKE '%inversion%' THEN {$amount} ELSE 0 END), 0) as no_inv
             ")
-            ->groupBy('cc.development_state_id')
+            ->groupBy('occ.cost_center_id')
             ->get();
+    }
 
-        // Obtener superficie total por variedad Y dev_state para prorrateo correcto
-        $varietySurfacesByDevState = CostCenterVariety::where('season_id', $season_id)
+    /**
+     * Remuneraciones por centro de costo: haberes (tarjas, bonos y horas extra), con el mismo criterio del
+     * módulo de remuneraciones. Los anticipos y descuentos no son costo: solo cambian el líquido a pagar.
+     */
+    private function getPayrollRows($season_id, $team_id)
+    {
+        $contractIds = Contract::where('team_id', $team_id)->pluck('id');
+        $sources = [
+            ['daily_yields', 'daily_yield_cost_center', 'daily_yield_id',
+                'COALESCE(p.amount, 0) + COALESCE(p.bonus_amount, 0) + COALESCE(p.target_price_bonus, 0)'],
+            ['monthly_bonuses', 'monthly_bonus_cost_centers', 'monthly_bonus_id', 'COALESCE(p.amount, 0)'],
+            ['overtime_hours', 'overtime_hour_cost_centers', 'overtime_hour_id',
+                'ROUND(p.hours * p.base_salary_snapshot * p.hourly_rate_factor_snapshot * p.overtime_multiplier_snapshot)'],
+        ];
+
+        return collect($sources)->flatMap(function ($source) use ($season_id, $team_id, $contractIds) {
+            [$table, $pivot, $key, $amount] = $source;
+            $share = CostCenterAllocation::shareSql('cc.surface', 'st');
+
+            return DB::table("{$table} as p")
+                ->join("{$pivot} as pcc", "pcc.{$key}", '=', 'p.id')
+                ->join('cost_centers as cc', 'pcc.cost_center_id', '=', 'cc.id')
+                ->leftJoinSub(CostCenterAllocation::totalsSubquery($pivot, $key), 'st', "st.{$key}", '=', 'p.id')
+                ->where('p.team_id', $team_id)
+                ->where('cc.season_id', $season_id)
+                ->when(
+                    $table === 'daily_yields',
+                    fn($q) => $q->where('p.season_id', $season_id),
+                    // Bonos y horas extra antiguos pueden no tener temporada
+                    fn($q) => $q->where(fn($s) => $s->where('p.season_id', $season_id)->orWhereNull('p.season_id'))
+                        ->whereIn('p.contract_id', $contractIds)
+                )
+                ->selectRaw("pcc.cost_center_id, COALESCE(SUM(({$amount}) * {$share}), 0) as total")
+                ->groupBy('pcc.cost_center_id')
+                ->get()
+                ->map(fn($row) => (object) ['cost_center_id' => $row->cost_center_id, 'total' => $row->total, 'no_inv' => $row->total]);
+        });
+    }
+
+    /**
+     * Costos por variedad:
+     * 1. Costo de cada CC → sus variedades (por superficie de cada cuartel-variedad)
+     * 2. Administración → prorrateada a las variedades por superficie
+     */
+    private function getCostsByVariety($season_id, $team_id, $branch_id = null)
+    {
+        $amounts = $this->getCostCenterAmounts($season_id, $team_id, $branch_id);
+
+        $costCenterVarieties = CostCenterVariety::where('season_id', $season_id)
             ->where('team_id', $team_id)
-            ->select('variety_id', 'development_state_id', DB::raw('SUM(surface) as total_surface'))
-            ->groupBy('variety_id', 'development_state_id')
-            ->get();
+            ->get(['cost_center_id', 'variety_id', 'development_state_id', 'surface']);
 
-        // Combinar resultado 1
-        $results = $costsWithCCV->map(fn($row) => [
-            'variety_id'           => (int) $row->variety_id,
-            'development_state_id' => (int) $row->development_state_id,
-            'cost_total'           => round((float) $row->cost_total, 2),
-            'cost_no_inv'          => round((float) $row->cost_no_inv, 2),
-            'is_admin'             => false,
-        ])->toArray();
+        $costs = [];
+        foreach ($costCenterVarieties->whereIn('cost_center_id', array_keys($amounts))->groupBy('cost_center_id') as $costCenterId => $items) {
+            $totalSurface = $items->sum('surface');
+            foreach ($items as $item) {
+                $ratio = $totalSurface > 0 ? $item->surface / $totalSurface : 0;
+                $key = "{$item->variety_id}-{$item->development_state_id}";
+                $costs[$key] ??= [
+                    'variety_id'           => (int) $item->variety_id,
+                    'development_state_id' => (int) $item->development_state_id,
+                    'cost_total'           => 0.0,
+                    'cost_no_inv'          => 0.0,
+                    'is_admin'             => false,
+                ];
+                $costs[$key]['cost_total'] += $amounts[$costCenterId]['total'] * $ratio;
+                $costs[$key]['cost_no_inv'] += $amounts[$costCenterId]['no_inv'] * $ratio;
+            }
+        }
+
+        $results = array_map(
+            fn($cost) => ['cost_total' => round($cost['cost_total'], 2), 'cost_no_inv' => round($cost['cost_no_inv'], 2)] + $cost,
+            array_values($costs)
+        );
 
         // Distribuir admin igual que OutflowsDashboard:
         // Paso 1: Prorratear admin a cada dev_state no-admin por superficie CC
         // Paso 2: Dentro de cada dev_state, distribuir a variedades por su superficie CCV
-        $ccSurfacesByDevState = DB::table('cost_centers')
-            ->where('season_id', $season_id)
-            ->whereNotNull('development_state_id')
-            ->whereNotIn('development_state_id', $adminDevStateIds)
-            ->where('surface', '>', 0)
-            ->select('development_state_id', DB::raw('SUM(surface) as total_surface'))
-            ->groupBy('development_state_id')
-            ->pluck('total_surface', 'development_state_id');
+        $adminAmounts = collect($amounts)->whereIn('development_state_id', $this->getAdminDevStateIds()->all());
+        $adminTotal = $adminAmounts->sum('total');
+        $adminNoInv = $adminAmounts->sum('no_inv');
 
+        $ccSurfacesByDevState = $this->getProductiveSurfacesByDevState($season_id, $branch_id);
         $totalCCSurface = $ccSurfacesByDevState->sum();
 
-        $ccvByState = $varietySurfacesByDevState->groupBy('development_state_id');
+        if ($adminAmounts->isEmpty() || $totalCCSurface <= 0) {
+            return $results;
+        }
 
-        if ($totalCCSurface > 0) {
-            foreach ($costsWithoutCCV as $adminRow) {
-                $adminCostTotal = (float) $adminRow->cost_total;
-                $adminCostNoInv = (float) $adminRow->cost_no_inv;
+        // Obtener superficie total por variedad Y dev_state para prorrateo correcto
+        $ccvByState = $this->filterBranchByCostCenter(
+            CostCenterVariety::where('season_id', $season_id)->where('team_id', $team_id),
+            $branch_id
+        )
+            ->select('variety_id', 'development_state_id', DB::raw('SUM(surface) as total_surface'))
+            ->groupBy('variety_id', 'development_state_id')
+            ->get()
+            ->groupBy('development_state_id');
 
-                // Para cada dev_state no-admin, calcular su porción de admin (por superficie CC)
-                foreach ($ccSurfacesByDevState as $devStateId => $ccSurface) {
-                    $stateRatio = $ccSurface / $totalCCSurface;
-                    $stateAdminTotal = $adminCostTotal * $stateRatio;
-                    $stateAdminNoInv = $adminCostNoInv * $stateRatio;
+        foreach ($ccSurfacesByDevState as $devStateId => $ccSurface) {
+            $stateRatio = $ccSurface / $totalCCSurface;
+            $stateVarieties = $ccvByState->get($devStateId, collect());
+            $stateCCVTotal = $stateVarieties->sum('total_surface');
+            if ($stateCCVTotal <= 0) {
+                continue;
+            }
 
-                    // Dentro del dev_state, distribuir a variedades por superficie CCV
-                    $stateVarieties = $ccvByState->get($devStateId, collect());
-                    $stateCCVTotal = $stateVarieties->sum('total_surface');
-
-                    if ($stateCCVTotal > 0) {
-                        foreach ($stateVarieties as $sv) {
-                            $varietyRatio = $sv->total_surface / $stateCCVTotal;
-                            $results[] = [
-                                'variety_id'           => (int) $sv->variety_id,
-                                'development_state_id' => (int) $devStateId,
-                                'cost_total'           => round($stateAdminTotal * $varietyRatio, 2),
-                                'cost_no_inv'          => round($stateAdminNoInv * $varietyRatio, 2),
-                                'is_admin'             => true,
-                            ];
-                        }
-                    }
-                }
+            foreach ($stateVarieties as $sv) {
+                $varietyRatio = $sv->total_surface / $stateCCVTotal;
+                $results[] = [
+                    'variety_id'           => (int) $sv->variety_id,
+                    'development_state_id' => (int) $devStateId,
+                    'cost_total'           => round($adminTotal * $stateRatio * $varietyRatio, 2),
+                    'cost_no_inv'          => round($adminNoInv * $stateRatio * $varietyRatio, 2),
+                    'is_admin'             => true,
+                ];
             }
         }
 
@@ -351,40 +362,13 @@ class ProfitLossController extends Controller
      * Admin shares por dev_state: misma lógica que OutflowsDashboard
      * admin_total * (cc_surface_state / cc_surface_total)
      */
-    private function getAdminShares($season_id, $team_id)
+    private function getAdminShares($season_id, $team_id, $branch_id = null)
     {
-        $adminDevStateIds = DB::table('development_states')
-            ->whereRaw("LOWER(REPLACE(name, 'ó', 'o')) LIKE '%administracion%'")
-            ->pluck('id');
+        $adminTotal = collect($this->getCostCenterAmounts($season_id, $team_id, $branch_id))
+            ->whereIn('development_state_id', $this->getAdminDevStateIds()->all())
+            ->sum('no_inv');
 
-        $surfaceTotals = CostCenterAllocation::totalsSubquery('outflow_cost_center', 'outflow_id');
-        $adminShare = CostCenterAllocation::shareSql('cc.surface', 'st');
-
-        $adminTotal = (float) DB::table('outflows as o')
-            ->join('outflow_cost_center as occ', 'o.id', '=', 'occ.outflow_id')
-            ->join('cost_centers as cc', 'occ.cost_center_id', '=', 'cc.id')
-            ->leftJoin('operations as op', 'o.operation_id', '=', 'op.id')
-            ->leftJoin('invoice_products as ip', 'o.invoice_product_id', '=', 'ip.id')
-            ->leftJoin('credit_debit_note_items as cdni', 'o.credit_debit_note_item_id', '=', 'cdni.id')
-            ->leftJoinSub($surfaceTotals, 'st', fn($j) => $j->on('o.id', '=', 'st.outflow_id'))
-            ->where('o.season_id', $season_id)
-            ->where('o.team_id', $team_id)
-            ->whereIn('cc.development_state_id', $adminDevStateIds)
-            ->where(fn($q) => $q->whereNull('op.name')->orWhereRaw('LOWER(op.name) NOT LIKE ?', ['%inversion%']))
-            ->selectRaw("COALESCE(SUM(
-                o.quantity * COALESCE(ip.unit_price, cdni.unit_price, 0) * {$adminShare}
-            ), 0) as total")
-            ->value('total');
-
-        $ccSurfaces = DB::table('cost_centers')
-            ->where('season_id', $season_id)
-            ->whereNotNull('development_state_id')
-            ->whereNotIn('development_state_id', $adminDevStateIds)
-            ->where('surface', '>', 0)
-            ->select('development_state_id', DB::raw('SUM(surface) as total_surface'))
-            ->groupBy('development_state_id')
-            ->pluck('total_surface', 'development_state_id');
-
+        $ccSurfaces = $this->getProductiveSurfacesByDevState($season_id, $branch_id);
         $totalCCSurface = $ccSurfaces->sum();
 
         $shares = [];
@@ -400,10 +384,31 @@ class ProfitLossController extends Controller
         return $shares;
     }
 
-    private function getSurfaces($season_id, $team_id)
+    private function getAdminDevStateIds()
     {
-        return CostCenterVariety::where('season_id', $season_id)
-            ->where('team_id', $team_id)
+        return DB::table('development_states')
+            ->whereRaw("LOWER(REPLACE(name, 'ó', 'o')) LIKE '%administracion%'")
+            ->pluck('id');
+    }
+
+    private function getProductiveSurfacesByDevState($season_id, $branch_id = null)
+    {
+        return $this->filterBranch(DB::table('cost_centers'), $branch_id)
+            ->where('season_id', $season_id)
+            ->whereNotNull('development_state_id')
+            ->whereNotIn('development_state_id', $this->getAdminDevStateIds())
+            ->where('surface', '>', 0)
+            ->select('development_state_id', DB::raw('SUM(surface) as total_surface'))
+            ->groupBy('development_state_id')
+            ->pluck('total_surface', 'development_state_id');
+    }
+
+    private function getSurfaces($season_id, $team_id, $branch_id = null)
+    {
+        return $this->filterBranchByCostCenter(
+            CostCenterVariety::where('season_id', $season_id)->where('team_id', $team_id),
+            $branch_id
+        )
             ->select('variety_id', 'fruit_id', 'development_state_id', DB::raw('SUM(surface) as surface'))
             ->groupBy('variety_id', 'fruit_id', 'development_state_id')
             ->get()
@@ -414,5 +419,34 @@ class ProfitLossController extends Controller
                 'surface'              => (float) $row->surface,
             ])
             ->toArray();
+    }
+
+    /** Sucursales con centros de costo en la temporada */
+    private function getBranches($season_id): array
+    {
+        return DB::table('cost_centers as cc')
+            ->leftJoin('branches as b', 'cc.branch_id', '=', 'b.id')
+            ->where('cc.season_id', $season_id)
+            ->select('cc.branch_id', 'b.name')
+            ->distinct()
+            ->orderBy('b.name')
+            ->get()
+            ->map(fn($row) => ['value' => (string) ($row->branch_id ?? 'none'), 'label' => $row->name ?? 'Sin sucursal'])
+            ->toArray();
+    }
+
+    /** $branch_id: null = todas, 'none' = sin sucursal */
+    private function filterBranch($query, $branch_id)
+    {
+        if ($branch_id === 'none') {
+            return $query->whereNull('branch_id');
+        }
+
+        return $branch_id ? $query->where('branch_id', $branch_id) : $query;
+    }
+
+    private function filterBranchByCostCenter($query, $branch_id)
+    {
+        return $branch_id ? $query->whereHas('costCenter', fn($q) => $this->filterBranch($q, $branch_id)) : $query;
     }
 }

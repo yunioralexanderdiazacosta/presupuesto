@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Estimates;
 use App\Http\Controllers\Controller;
 use App\Models\Estimate;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use App\Traits\CheckSeasonLocked;
 
@@ -16,7 +17,9 @@ class DeleteEstimateController extends Controller
     public function __invoke($id)
     {
         $this->abortIfSeasonLocked();
-        $estimate = Estimate::find($id);
+        $estimate = Estimate::where('team_id', Auth::user()->team_id)
+            ->where('season_id', session('season_id'))
+            ->find($id);
         Log::info('Intentando eliminar estimate', ['id' => $id, 'found' => $estimate ? true : false]);
 
         if ($estimate) {

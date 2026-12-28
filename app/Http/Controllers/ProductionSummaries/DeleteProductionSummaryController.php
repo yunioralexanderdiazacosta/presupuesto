@@ -6,12 +6,19 @@ use App\Http\Controllers\Controller;
 use App\Models\ProductionSummary;
 
 use App\Traits\CheckSeasonLocked;
+use Illuminate\Support\Facades\Auth;
 
 class DeleteProductionSummaryController extends Controller
 {
+    use CheckSeasonLocked;
+
     public function __invoke($id)
     {
-        $summary = ProductionSummary::find($id);
+        $this->abortIfSeasonLocked();
+        $summary = ProductionSummary::whereHas('production', fn($q) => $q
+            ->where('season_id', session('season_id'))
+            ->where('team_id', Auth::user()->team_id))
+            ->find($id);
 
         if ($summary) {
             $summary->delete();

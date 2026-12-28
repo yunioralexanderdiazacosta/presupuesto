@@ -9,6 +9,7 @@ use App\Models\Fruit;
 use App\Models\Production;
 use App\Models\ProductionSummary;
 use App\Models\Variety;
+use App\Support\DispatchAllocation;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
@@ -60,7 +61,31 @@ class ProductionSummaryController extends Controller
 
         $summaries = ProductionSummary::whereHas('production', function ($q) use ($season_id, $user) {
             $q->where('season_id', $season_id)->where('team_id', $user->team_id);
-        })->get();
+        })->with('costCenters')->get();
+
+        $costCenterVarieties = CostCenterVariety::where('season_id', $season_id)
+            ->where('team_id', $user->team_id)
+            ->with(['costCenter.branch', 'rootstock', 'developmentState'])
+            ->get()
+            ->map(fn($ccv) => [
+                'id'         => $ccv->id,
+                'variety_id' => $ccv->variety_id,
+                'name'       => $ccv->costCenter?->name ?? '-',
+                'branch'     => $ccv->costCenter?->branch?->name,
+                'branch_id'  => $ccv->costCenter?->branch_id,
+                'detail'     => collect([$ccv->rootstock?->name, $ccv->developmentState?->name])->filter()->implode(' · '),
+                'surface'    => (float) $ccv->surface,
+            ])
+            ->sortBy([['branch', 'asc'], ['name', 'asc']])
+            ->values();
+
+        // Kilos por cuartel registrados en guías y procesos, para prellenar el detalle
+        $guideKg = DispatchAllocation::forSeason($user->team_id, $season_id)
+            ->groupBy('ccv_id')
+            ->map(fn($rows) => [
+                'harvested' => round((float) $rows->sum('kg_dispatched'), 2),
+                'exported'  => round((float) $rows->sum('kg_exported'), 2),
+            ]);
 
         $productions = Production::where('season_id', $season_id)
             ->where('team_id', $user->team_id)
@@ -76,6 +101,8 @@ class ProductionSummaryController extends Controller
             'fruits'            => $fruits,
             'surfaceData'       => $surfaceData,
             'developmentStates' => $developmentStates,
+            'costCenterVarieties' => $costCenterVarieties,
+            'guideKg'           => (object) $guideKg->all(),
             'season_id'         => $season_id,
         ]);
     }

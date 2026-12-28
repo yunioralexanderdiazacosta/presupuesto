@@ -12,6 +12,7 @@ class EstimateStatus extends Model
     protected $fillable = [
         'name',
         'fruit_id',
+        'season_id',
         'observations',
     ];
 

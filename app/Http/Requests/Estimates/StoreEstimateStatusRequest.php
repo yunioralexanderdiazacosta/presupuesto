@@ -49,16 +49,21 @@ class StoreEstimateStatusRequest extends FormRequest
                 return;
             }
 
+            $seasonId = session('season_id');
             $name = trim((string) $this->input('name'));
-            if (EstimateStatus::where('fruit_id', $fruitId)->whereRaw('LOWER(name) = ?', [mb_strtolower($name)])->exists()) {
-                $validator->errors()->add('name', 'Ya existe una estimación con ese nombre para esta especie.');
+            $exists = EstimateStatus::where('fruit_id', $fruitId)
+                ->where('season_id', $seasonId)
+                ->whereRaw('LOWER(name) = ?', [mb_strtolower($name)])
+                ->exists();
+            if ($exists) {
+                $validator->errors()->add('name', 'Ya existe una estimación con ese nombre para esta especie en la temporada.');
             }
 
             // Solo se copia entre estimaciones de la misma especie: los cuarteles-variedad son de un único frutal
             if ($this->filled('copy_from_id')) {
-                $source = EstimateStatus::find($this->input('copy_from_id'));
+                $source = EstimateStatus::where('season_id', $seasonId)->find($this->input('copy_from_id'));
                 if (!$source || (int) $source->fruit_id !== $fruitId) {
-                    $validator->errors()->add('copy_from_id', 'Solo puedes copiar una estimación de la misma especie.');
+                    $validator->errors()->add('copy_from_id', 'Solo puedes copiar una estimación de la misma especie y temporada.');
                 }
             }
         }];

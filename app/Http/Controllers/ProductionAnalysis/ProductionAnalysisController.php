@@ -29,6 +29,7 @@ class ProductionAnalysisController extends Controller
             ->get(['id', 'name']);
 
         $estimateStatuses = EstimateStatus::whereIn('fruit_id', $fruits->pluck('id'))
+            ->where('season_id', $seasonId)
             ->orderBy('id')
             ->get(['id', 'name', 'fruit_id']);
 

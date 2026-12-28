@@ -213,8 +213,8 @@ const deleteVariety = async (id) => {
         await axios.delete(route('cost-center-varieties.delete', id));
         await loadVarieties();
         Swal.fire({ icon: 'success', title: 'Eliminado', timer: 800, showConfirmButton: false });
-    } catch {
-        Swal.fire('Error', 'No se pudo eliminar', 'error');
+    } catch (e) {
+        Swal.fire('Error', Object.values(e.response?.data?.errors ?? {}).flat()[0] ?? 'No se pudo eliminar', 'error');
     }
 };
 </script>
