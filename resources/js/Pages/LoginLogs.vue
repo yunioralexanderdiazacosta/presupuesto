@@ -6,6 +6,11 @@ import { router } from '@inertiajs/vue3';
 const props = defineProps({
     logs: Object,
     term: String,
+    teamStats: Array,
+    userStats: Array,
+    monthLabel: String,
+    monthlyTotal: Number,
+    monthlyUsers: Number,
 });
 
 const search = ref(props.term ?? '');
@@ -121,6 +126,96 @@ const parseOS = (ua) => {
             </div>
 
             <div class="card-body bg-body-tertiary">
+                <div class="row g-3 mb-3">
+                    <div class="col-12">
+                        <div class="d-flex flex-wrap align-items-center gap-2">
+                            <span class="fw-semibold text-capitalize">{{ monthLabel }}</span>
+                            <span class="badge bg-soft-primary text-primary">
+                                {{ monthlyTotal }} accesos
+                            </span>
+                            <span class="badge bg-soft-info text-info">
+                                {{ monthlyUsers }} usuarios activos
+                            </span>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-6">
+                        <div class="card h-100">
+                            <div class="card-header py-2">
+                                <h6 class="mb-0 fs-9">
+                                    <i class="fas fa-building me-2"></i>Accesos por empresa
+                                </h6>
+                            </div>
+                            <div class="table-responsive">
+                                <table class="table table-sm table-hover mb-0" style="font-size: 0.8rem;">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th>Empresa</th>
+                                            <th class="text-end">Accesos</th>
+                                            <th class="text-end">Usuarios</th>
+                                            <th class="text-end">Franja pico</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr v-for="team in teamStats" :key="team.id">
+                                            <td class="fw-semibold">{{ team.name }}</td>
+                                            <td class="text-end">{{ team.visits }}</td>
+                                            <td class="text-end">{{ team.active_users }}</td>
+                                            <td class="text-end">
+                                                {{ team.peak_range }}
+                                                <small class="text-muted">({{ team.peak_visits }})</small>
+                                            </td>
+                                        </tr>
+                                        <tr v-if="teamStats.length === 0">
+                                            <td colspan="4" class="text-center text-muted py-3">
+                                                Sin accesos en el mes
+                                            </td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="col-lg-6">
+                        <div class="card h-100">
+                            <div class="card-header py-2">
+                                <h6 class="mb-0 fs-9">
+                                    <i class="fas fa-user-clock me-2"></i>Accesos por usuario
+                                </h6>
+                            </div>
+                            <div class="table-responsive">
+                                <table class="table table-sm table-hover mb-0" style="font-size: 0.8rem;">
+                                    <thead class="table-light">
+                                        <tr>
+                                            <th>Usuario</th>
+                                            <th>Empresa</th>
+                                            <th class="text-end">Accesos</th>
+                                            <th class="text-end">Franja pico</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        <tr v-for="user in userStats" :key="user.id">
+                                            <td class="fw-semibold">{{ user.name }}</td>
+                                            <td class="text-muted">{{ user.team }}</td>
+                                            <td class="text-end">{{ user.visits }}</td>
+                                            <td class="text-end">
+                                                {{ user.peak_range }}
+                                                <small class="text-muted">({{ user.peak_visits }})</small>
+                                            </td>
+                                        </tr>
+                                        <tr v-if="userStats.length === 0">
+                                            <td colspan="4" class="text-center text-muted py-3">
+                                                Sin accesos en el mes
+                                            </td>
+                                        </tr>
+                                    </tbody>
+                                </table>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
                 <!-- Buscador -->
                 <div class="row mb-3">
                     <div class="col-md-4">
