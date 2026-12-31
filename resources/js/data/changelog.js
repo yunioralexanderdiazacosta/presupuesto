@@ -7,6 +7,25 @@
 
 export const changelog = [
   {
+    fecha: '2026-12-31',
+    titulo: 'Producción — Kilos cosechados según lo recepcionado',
+    items: [
+      '"Traer desde guías" ahora trae los kilos recepcionados en el packing, no los despachados, que son solo teóricos.',
+      'Si un cuartel no tiene datos en las guías, se conserva lo que ya estaba escrito.',
+      'El Análisis por Centro de Costo y la comparación de cuarteles también calculan los kilos y kilos por hectárea con lo recepcionado.',
+    ]
+  },
+  {
+    fecha: '2026-12-31',
+    titulo: 'Salidas — Replicar tarjetas de consumo',
+    items: [
+      'Puedes duplicar una tarjeta para registrar otra salida del mismo producto.',
+      'La tarjeta replicada conserva los datos ya ingresados, pero deja vacíos la cantidad y los centros de costo.',
+      'Cada tarjeta muestra cuánto hay disponible, cuánto se ha asignado y cuánto queda del producto.',
+      'Antes de guardar se avisa si las tarjetas suman más que el disponible o si alguna quedó sin cantidad o centro de costo.',
+    ]
+  },
+  {
     fecha: '2026-12-27',
     titulo: 'Utilidad / Pérdida — Sucursal, remuneraciones y ajustes',
     items: [

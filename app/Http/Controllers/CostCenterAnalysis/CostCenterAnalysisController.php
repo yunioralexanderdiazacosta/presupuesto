@@ -5,6 +5,7 @@ namespace App\Http\Controllers\CostCenterAnalysis;
 use App\Http\Controllers\Controller;
 use App\Models\CostCenter;
 use App\Support\CostCenterAllocation;
+use App\Support\DispatchAllocation;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -31,7 +32,7 @@ class CostCenterAnalysisController extends Controller
         $ccIds = $costCenters->pluck('id');
 
         $costsByCC = $this->getCostosPorCuartel($teamId, $seasonId, $ccIds);
-        $kilosByCC = $this->getKilosPorCuartel($teamId, $seasonId, $ccIds);
+        $kilosByCC = DispatchAllocation::receivedByCostCenter($teamId, $seasonId, $ccIds);
 
         $rows = $costCenters->map(function ($cc) use ($costsByCC, $kilosByCC) {
             $costo = (float) ($costsByCC[$cc->id] ?? 0);
@@ -96,20 +97,4 @@ class CostCenterAnalysisController extends Controller
             ->pluck('amount', 'cc_id');
     }
 
-    /**
-     * Kilos despachados por cuartel, solo despachos ya procesados (los únicos con calibre real).
-     */
-    private function getKilosPorCuartel($teamId, $seasonId, $ccIds)
-    {
-        return DB::table('production_dispatches')
-            ->join('production_dispatch_cost_centers as pdcc', 'pdcc.production_dispatch_id', '=', 'production_dispatches.id')
-            ->join('cost_center_varieties', 'pdcc.cost_center_variety_id', '=', 'cost_center_varieties.id')
-            ->where('production_dispatches.team_id', $teamId)
-            ->where('production_dispatches.season_id', $seasonId)
-            ->where('production_dispatches.status', 'processed')
-            ->whereIn('cost_center_varieties.cost_center_id', $ccIds)
-            ->selectRaw('cost_center_varieties.cost_center_id as cc_id, SUM(pdcc.kg_dispatched) as kg')
-            ->groupBy('cost_center_varieties.cost_center_id')
-            ->pluck('kg', 'cc_id');
-    }
 }

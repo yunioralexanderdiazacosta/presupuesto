@@ -43,4 +43,21 @@ class DispatchAllocation
             ")
             ->get();
     }
+
+    /**
+     * Kg reales (recepcionados) por centro de costo, solo de guías ya procesadas: son las que tienen calibre.
+     *
+     * @return Collection<int, float> cost_center_id => kg
+     */
+    public static function receivedByCostCenter(int $teamId, int $seasonId, iterable $costCenterIds): Collection
+    {
+        $costCenterByCcv = DB::table('cost_center_varieties')
+            ->whereIn('cost_center_id', $costCenterIds)
+            ->pluck('cost_center_id', 'id');
+
+        return self::forSeason($teamId, $seasonId)
+            ->filter(fn($r) => $r->status === 'processed' && $costCenterByCcv->has($r->ccv_id))
+            ->groupBy(fn($r) => $costCenterByCcv[$r->ccv_id])
+            ->map(fn($rows) => (float) $rows->sum('kg_lots'));
+    }
 }

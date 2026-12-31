@@ -161,8 +161,9 @@ function distributeByHectares(row) {
 function fillFromGuides(row) {
     row.visibleLines.forEach(l => {
         ['harvested', 'exported'].forEach(field => {
-            const kg = l.guide?.[field] || '';
-            updateLine(row.varId, l.id, field, String(kg).replace('.', ','));
+            // Sin dato en las guías se conserva lo que ya estaba escrito
+            const kg = l.guide?.[field];
+            if (kg) updateLine(row.varId, l.id, field, String(kg).replace('.', ','));
         });
     });
 }

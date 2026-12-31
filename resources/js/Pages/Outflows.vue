@@ -258,6 +258,7 @@ import OutflowEditModal from '@/Components/Outflows/OutflowEditModal.vue';
 import Multiselect from '@vueform/multiselect';
 import { costCenterShare } from '@/utils/costCenterAllocation';
 import { optionsForSelection, mixedKindMessage } from '@/utils/costCenterKind';
+import { stockLineKey, lineBalances, missingCardFields } from '@/utils/outflowBalance';
 
 const { appContext } = getCurrentInstance();
 const page = appContext.config.globalProperties.$page || { props: {} };
@@ -329,6 +330,10 @@ const form = ref({ outflows: [] });
 const showCards = ref([]);
 const isSaving = ref(false);
 const selectedOutflows = ref([]);
+let duplicatedCardSequence = 0;
+const cardBalances = computed(() => lineBalances(selectedOutflows.value));
+const formatQuantity = value => Number(value || 0).toLocaleString('es-ES', { maximumFractionDigits: 2 });
+const escapeHtml = value => String(value ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
 const showEditModal = ref(false);
 const editForm = ref({
   id: '',
@@ -545,6 +550,24 @@ function closeCard(id) {
   delete selectedGroupings.value[id];
 }
 
+function duplicateOutflowCard(sourceCardId) {
+  const sourceIndex = selectedOutflows.value.findIndex(card => card.id === sourceCardId);
+  if (sourceIndex === -1) return;
+
+  const sourceCard = selectedOutflows.value[sourceIndex];
+  const duplicatedId = `${stockLineKey(sourceCard)}-duplicate-${++duplicatedCardSequence}`;
+  const duplicatedCard = {
+    ...sourceCard,
+    id: duplicatedId,
+    quantity: '',
+    cost_center_ids: [],
+    suggested_level3: sourceCard.suggested_level3,
+  };
+
+  selectedOutflows.value.splice(sourceIndex + 1, 0, duplicatedCard);
+  showCards.value.push(duplicatedId);
+}
+
 // Determina si el card está abierto para el outflow
 function isCardOpen(outflow) {
   if (outflow.credit_debit_note_item_id) {
@@ -555,7 +578,7 @@ function isCardOpen(outflow) {
   return false;
 }
 
-function handleSave() {
+async function handleSave() {
   // Evita doble envío: el 2º POST ve el stock ya descontado por el 1º y falla con "stock insuficiente"
   if (isSaving.value) return;
   // Bloquear el guardado si alguna card tiene operación "Inversión" sin inversión seleccionada
@@ -575,9 +598,38 @@ function handleSave() {
     return;
   }
   // Filtrar solo las cards con datos obligatorios (ejemplo: cantidad y al menos un centro de costo)
-  const registros = selectedOutflows.value.filter(sel => {
-    return sel.quantity && sel.cost_center_ids && sel.cost_center_ids.length > 0 && (sel.invoice_product_id || sel.credit_debit_note_item_id);
-  }).map(sel => {
+  const completas = selectedOutflows.value.filter(sel =>
+    missingCardFields(sel).length === 0 && (sel.invoice_product_id || sel.credit_debit_note_item_id)
+  );
+  const balances = lineBalances(completas);
+  const excedida = completas.find(sel => balances[stockLineKey(sel)].exceeded);
+  if (excedida) {
+    const balance = balances[stockLineKey(excedida)];
+    Swal.fire({
+      icon: 'warning',
+      title: 'Stock insuficiente',
+      text: `${excedida.product_name}: las tarjetas suman ${formatQuantity(balance.assigned)} y solo hay ${formatQuantity(balance.available)} disponible.`,
+    });
+    return;
+  }
+  const incompletas = selectedOutflows.value
+    .map((sel, index) => ({ numero: index + 1, producto: sel.product_name, faltan: missingCardFields(sel) }))
+    .filter(card => card.faltan.length > 0);
+  if (completas.length > 0 && incompletas.length > 0) {
+    const detalle = incompletas
+      .map(card => `<div>Salida ${card.numero} – <b>${escapeHtml(card.producto)}</b>: falta ${card.faltan.join(' y ')}</div>`)
+      .join('');
+    const { isConfirmed } = await Swal.fire({
+      icon: 'warning',
+      title: 'Hay tarjetas incompletas',
+      html: `${detalle}<p class="mt-3 mb-0">Si continúas, esas tarjetas <b>no se guardarán</b> y se descartarán.</p>`,
+      showCancelButton: true,
+      confirmButtonText: 'Guardar solo las completas',
+      cancelButtonText: 'Volver a completar',
+    });
+    if (!isConfirmed) return;
+  }
+  const registros = completas.map(sel => {
     // Enviar ambos campos, el backend decidirá cuál usar
     return {
       id: sel.id,
@@ -1569,7 +1621,24 @@ function copyToAllCards(sourceCardId) {
                     </div>
                     <!-- Cards para agregar nuevas salidas SOLO visibles en la pestaña Salidas -->
                     <div v-for="(selected, idx) in selectedOutflows" :key="selected.id" class="outflow-cards mt-4">
-                      <h6 class="mb-2">Registrar salida</h6>
+                      <div class="d-flex flex-wrap align-items-center gap-2 mb-2">
+                        <h6 class="mb-0 me-2">Registrar salida {{ idx + 1 }}</h6>
+                        <span class="badge bg-soft-secondary text-secondary">
+                          Disponible: {{ formatQuantity(cardBalances[stockLineKey(selected)].available) }} {{ selected.unit_name }}
+                        </span>
+                        <span class="badge bg-soft-primary text-primary">
+                          Asignado: {{ formatQuantity(cardBalances[stockLineKey(selected)].assigned) }} {{ selected.unit_name }}
+                        </span>
+                        <span
+                          class="badge"
+                          :class="cardBalances[stockLineKey(selected)].exceeded ? 'bg-danger' : 'bg-soft-success text-success'"
+                        >
+                          Queda: {{ formatQuantity(cardBalances[stockLineKey(selected)].remaining) }} {{ selected.unit_name }}
+                        </span>
+                        <small v-if="cardBalances[stockLineKey(selected)].exceeded" class="text-danger">
+                          La suma de las tarjetas de este producto supera el disponible.
+                        </small>
+                      </div>
                       <div class="card mb-2 p-3 shadow-sm">
                         <div class="row g-2 align-items-center">
                           <!-- FILA 1: Producto, Unidad, Sucursal, Cantidad, Fecha, Precio Unit., Total -->
@@ -1777,6 +1846,15 @@ function copyToAllCards(sourceCardId) {
 
                           <!-- Botones: Copiar y Cerrar -->
                           <div class="col-12 col-md-12 mt-2 text-end">
+                            <button
+                              type="button"
+                              class="btn btn-sm btn-falcon-default me-2"
+                              @click="duplicateOutflowCard(selected.id)"
+                              title="Replicar los datos de esta salida dejando cantidad y centro de costo vacíos"
+                            >
+                              <i class="fas fa-copy me-1"></i>
+                              Replicar producto
+                            </button>
                             <div 
                               class="copy-icon-wrapper d-inline-flex me-2"
                               @click="copyCCToAllCards(selected.id)"

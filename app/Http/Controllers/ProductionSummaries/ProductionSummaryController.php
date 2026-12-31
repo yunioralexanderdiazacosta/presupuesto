@@ -79,11 +79,12 @@ class ProductionSummaryController extends Controller
             ->sortBy([['branch', 'asc'], ['name', 'asc']])
             ->values();
 
-        // Kilos por cuartel registrados en guías y procesos, para prellenar el detalle
+        // Kilos por cuartel para prellenar el detalle. Cosechado = lo recepcionado en packing
+        // (peso real); los kg despachados de la guía son solo teóricos.
         $guideKg = DispatchAllocation::forSeason($user->team_id, $season_id)
             ->groupBy('ccv_id')
             ->map(fn($rows) => [
-                'harvested' => round((float) $rows->sum('kg_dispatched'), 2),
+                'harvested' => round((float) $rows->sum('kg_lots'), 2),
                 'exported'  => round((float) $rows->sum('kg_exported'), 2),
             ]);
 

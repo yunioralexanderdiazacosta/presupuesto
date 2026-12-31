@@ -131,15 +131,7 @@ class CostCenterComparisonService
 
     private function getKilos($teamId, $seasonId, $ccId, $surface)
     {
-        $ccvIds = DB::table('cost_center_varieties')->where('cost_center_id', $ccId)->pluck('id');
-
-        $total = (float) DB::table('production_dispatches')
-            ->join('production_dispatch_cost_centers as pdcc', 'pdcc.production_dispatch_id', '=', 'production_dispatches.id')
-            ->where('production_dispatches.team_id', $teamId)
-            ->where('production_dispatches.season_id', $seasonId)
-            ->where('production_dispatches.status', 'processed')
-            ->whereIn('pdcc.cost_center_variety_id', $ccvIds)
-            ->sum('pdcc.kg_dispatched');
+        $total = (float) DispatchAllocation::receivedByCostCenter($teamId, $seasonId, [$ccId])->get($ccId, 0);
 
         return [
             'total' => round($total, 2),

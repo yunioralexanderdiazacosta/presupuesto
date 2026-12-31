@@ -8,6 +8,7 @@ use App\Models\Season;
 use App\Models\Team;
 use App\Models\User;
 use App\Models\Variety;
+use App\Support\DispatchAllocation;
 use Illuminate\Foundation\Testing\DatabaseTransactions;
 use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
@@ -78,6 +79,37 @@ class ProductionSummaryDetailTest extends TestCase
         $this->assertSame(350.5, (float) $summary->kg_harvested);
         $this->assertSame(280.0, (float) $summary->kg_exported);
         $this->assertCount(2, $summary->costCenters);
+    }
+
+    public function test_guide_harvest_uses_received_kg_split_between_cuarteles(): void
+    {
+        $tenant = $this->tenant();
+        [$first, $second] = $tenant['cuarteles'];
+        $owner = ['team_id' => $tenant['user']->team_id, 'season_id' => $tenant['season']->id];
+
+        // La exportadora, el packing y el centro de costo no influyen: se omiten sus llaves foráneas
+        DB::statement('SET FOREIGN_KEY_CHECKS=0');
+        $dispatch = DB::table('production_dispatches')->insertGetId($owner + [
+            'exporter_id' => 1, 'packing_house_id' => 1, 'dispatch_date' => '2026-12-01',
+            'guide_number' => '1', 'kg_dispatched' => 10000, 'status' => 'processed',
+        ]);
+        foreach ([$first => 6000, $second => 4000] as $ccv => $kg) {
+            DB::table('production_dispatch_cost_centers')->insert([
+                'production_dispatch_id' => $dispatch, 'cost_center_variety_id' => $ccv, 'kg_dispatched' => $kg,
+            ]);
+        }
+        DB::table('production_lots')->insert($owner + [
+            'production_dispatch_id' => $dispatch, 'lot_number' => 'L1', 'reception_date' => '2026-12-02', 'kg_received' => 10500,
+        ]);
+        DB::statement('SET FOREIGN_KEY_CHECKS=1');
+
+        $this->actingIn($tenant)->get(route('production-summaries.index'))->assertInertia(fn($page) => $page
+            ->where("guideKg.{$first}.harvested", fn($kg) => abs($kg - 6300) < 0.01)
+            ->where("guideKg.{$second}.harvested", fn($kg) => abs($kg - 4200) < 0.01));
+
+        // Los dos cuarteles de prueba pertenecen al centro de costo 1
+        $byCostCenter = DispatchAllocation::receivedByCostCenter($owner['team_id'], $owner['season_id'], [1]);
+        $this->assertEqualsWithDelta(10500, $byCostCenter->get(1), 0.01);
     }
 
     public function test_saving_requires_detail_from_the_same_variety(): void
